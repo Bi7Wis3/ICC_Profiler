@@ -7,8 +7,10 @@ an optional explicit bin_dir override for users who don't want to touch PATH.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from icc_profiler.errors import ArgyllNotFoundError, PipelineError
@@ -36,9 +38,35 @@ def find_bin(tool_name: str, bin_dir: str | None = None) -> str:
         raise ArgyllNotFoundError(tool_name, bin_dir=bin_dir)
 
     resolved = shutil.which(tool_name)
-    if not resolved:
-        raise ArgyllNotFoundError(tool_name)
-    return resolved
+    if resolved:
+        return resolved
+    for candidate_dir in fallback_bin_dirs():
+        resolved = shutil.which(tool_name, path=str(candidate_dir))
+        if resolved:
+            return resolved
+    raise ArgyllNotFoundError(tool_name)
+
+
+def fallback_bin_dirs() -> list[Path]:
+    """ArgyllCMS bin dirs to try when a tool is not on PATH.
+
+    The app is often started without Argyll on PATH: start_profiler.bat on
+    native Windows only sets up Python, while the chart and profile may have
+    been made earlier from WSL with /usr/bin tools. So also look for the
+    private ArgyllCMS copy of the portable build (runtime/<system>/argyll/bin,
+    next to the app folder, or in dist/ when running from the source tree)
+    and, on Windows, for the usual places the official zip is unpacked to.
+    """
+    system = "windows" if sys.platform == "win32" else "linux"
+    package_dir = Path(__file__).resolve().parent
+    roots = [package_dir.parent, package_dir.parent / "dist" / "ICC_Profiler_Portable"]
+    dirs = [root / "runtime" / system / "argyll" / "bin" for root in roots]
+    if sys.platform == "win32":
+        bases = [os.environ.get(v) for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
+        bases += [os.environ.get("SystemDrive", "C:") + "\\"]
+        for base in filter(None, bases):
+            dirs += sorted(Path(base).glob("Argyll*/bin"), reverse=True)
+    return [d for d in dirs if d.is_dir()]
 
 
 # Candidate locations for ArgyllCMS's bundled reference-chart templates
