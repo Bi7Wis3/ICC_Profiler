@@ -65,6 +65,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const [r, g, b] = ctx.getImageData(x, y, 1, 1).data;
         swatch.style.background = `rgb(${r},${g},${b})`;
         applyColor(r, g, b);
+        const name = document.querySelector('#target-color-add-form input[name="name"]');
+        if (name) name.focus();
     });
 
     function applyColor(r, g, b) {

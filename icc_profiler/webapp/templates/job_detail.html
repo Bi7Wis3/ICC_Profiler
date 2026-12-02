@@ -315,6 +315,7 @@
 <section class="card">
   <h2>Custom target colors</h2>
   <p><small>Colors you specifically care about — merged into the chart as real measured patches, not just checked after the fact.</small></p>
+  <div id="target-colors-list">
   {% if colors %}
   <table class="colors-table">
     <thead><tr><th>Name</th><th>Device value</th><th>Target Lab (reference)</th><th></th></tr></thead>
@@ -325,7 +326,7 @@
         <td>{{ c.device_value }}</td>
         <td>{{ c.target_lab or "—" }}</td>
         <td>
-          <form method="post" action="/jobs/{{ job_name }}/colors/remove" style="display:inline">
+          <form method="post" action="/jobs/{{ job_name }}/colors/remove" class="target-color-remove-form" style="display:inline">
             <input type="hidden" name="name" value="{{ c.name }}">
             <button type="submit">Remove</button>
           </form>
@@ -337,13 +338,15 @@
   {% else %}
   <p class="empty">No custom colors yet.</p>
   {% endif %}
+  </div>
 
   <div class="color-picker" data-colorspace="{{ config.chart.colorspace }}">
     <label>Pick color from a PDF
       <input type="file" id="color-picker-file" accept=".pdf,application/pdf">
     </label>
     <p><small>Open a PDF (e.g. a printed chart or proof) and click anywhere on the rendered
-       page below to sample that pixel's color into the fields in the form below. The sampled
+       page below to sample that pixel's color into the fields in the form below. Give it a name and
+       click "Add target color"; the PDF stays open, so you can pick the next color right away. The sampled
        value is approximate &mdash; it's the on-screen color of the rendered page, not a direct
        device measurement.</small></p>
     <div id="color-picker-preview" class="color-picker-preview" hidden>
@@ -362,7 +365,8 @@
     </div>
   </div>
 
-  <form method="post" action="/jobs/{{ job_name }}/colors/add" class="form">
+  <p id="target-colors-message" class="flash" hidden></p>
+  <form method="post" action="/jobs/{{ job_name }}/colors/add" class="form" id="target-color-add-form">
     <label>Name <input type="text" name="name" required pattern="[A-Za-z0-9_\-][A-Za-z0-9_.\-]*" maxlength="100"
                        title="Letters, digits, _ - and . only; no spaces"></label>
 
@@ -394,5 +398,6 @@
 {% block scripts %}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.5.141/pdf.min.js"></script>
 <script src="/static/js/color_picker.js"></script>
+<script src="/static/js/target_colors.js"></script>
 <script src="/static/js/task_status.js"></script>
 {% endblock %}
