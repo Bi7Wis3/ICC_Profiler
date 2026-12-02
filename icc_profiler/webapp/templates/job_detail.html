@@ -300,6 +300,10 @@
          average ΔE {{ "%.2f"|format(check.result.average_de|float) }},
          largest {{ "%.2f"|format(check.result.maximum_de|float) }}.
          {% if check.result.outdated %}<small>(the profile was rebuilt since — click "Check the profile" again)</small>{% endif %}</p>
+      {% if check.result.strip_warning %}
+      <p class="warning">⚠ <strong>Printing problem, not a profile problem:</strong>
+         {{ check.result.strip_warning_text }}</p>
+      {% endif %}
       <p><small>Rough guide: average under 2 is very good, 2–3 is good, above 3 is worth a look
          (often a measuring slip or a patch measured out of order).</small></p>
       <details><summary>Per-patch report</summary><pre class="log">{{ check.result.raw }}</pre></details>

@@ -246,6 +246,11 @@ and click "Check the profile" (or `check-profile --job NAME --export FILE`).
 The result is the profile's error on colors it has never seen. As a rough
 guide, an average ΔE under 2 is very good and 2–3 is good. Files go to
 `06_check/` and never touch the main pipeline.
+If the bad patches sit together in one or two printed strips, the result
+says so, names the ink that looks missing and gives the average without
+those strips. That is a printing fault (blocked nozzles, a printhead
+section), not a profile fault: clean the head, print the same check chart
+again, measure it and upload the new export.
 
 ## Spot colors (Pantone and other named colors)
 

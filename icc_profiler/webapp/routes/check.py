@@ -63,5 +63,6 @@ def run_check(job_name: str):
         job_name,
         True,
         f"Check done: average ΔE {float(result['average_de'] or 0):.2f}, "
-        f"largest {float(result['maximum_de'] or 0):.2f} on {result['patch_count']} new patches.",
+        f"largest {float(result['maximum_de'] or 0):.2f} on {result['patch_count']} new patches."
+        + (" " + check_chart.strip_warning_text(result.get("strip_warning")) if result.get("strip_warning") else ""),
     )

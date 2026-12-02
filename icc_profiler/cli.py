@@ -125,6 +125,8 @@ def cmd_check_profile(args: argparse.Namespace) -> int:
         return 1
     print(f"Check chart: average dE {result['average_de']}, largest {result['maximum_de']} "
           f"on {result['patch_count']} patches. Report: {check_chart.report_path(job_dir, config)}")
+    if result.get("strip_warning"):
+        print("WARNING: " + check_chart.strip_warning_text(result["strip_warning"]))
     return 0
 
 

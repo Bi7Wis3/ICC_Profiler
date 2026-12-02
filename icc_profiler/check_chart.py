@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import statistics
 from pathlib import Path
 
 from icc_profiler import argyll_tools, cgats, csv_import, joblock, stages, state
@@ -45,6 +46,21 @@ _SUMMARY_RE = re.compile(
 )
 # Per-patch line: [8.607638] 1: ... should be ...
 _PATCH_RE = re.compile(r"^\[([0-9.]+)\]\s*(\S+):", re.MULTILINE)
+# The same line in full: [dE] n: device values -> predicted Lab should be measured Lab
+_PATCH_FULL_RE = re.compile(
+    r"^\[([0-9.]+)\]\s*(\d+):\s*[-0-9.\s]+->\s*([-0-9.]+)\s+([-0-9.]+)\s+([-0-9.]+)"
+    r"\s+should be\s+([-0-9.]+)\s+([-0-9.]+)\s+([-0-9.]+)",
+    re.MULTILINE,
+)
+# A strip is flagged when its average error is this many times the typical
+# (median) strip's
+# (and at least _STRIP_MIN_GAP higher), with _STRIP_MIN_BAD patches above
+# _STRIP_BAD_DE. Errors that cluster in one printed strip point at the
+# printer (nozzles, a printhead section, a smear), not at the profile.
+_STRIP_RATIO = 2.0
+_STRIP_MIN_GAP = 2.0
+_STRIP_BAD_DE = 6.0
+_STRIP_MIN_BAD = 3
 
 
 def parse_profcheck_report(text: str) -> dict:
@@ -56,6 +72,81 @@ def parse_profcheck_report(text: str) -> dict:
         "rms_de": m.group(3) if m else None,
         "patch_count": len(patch_matches),
         "raw": text,
+    }
+
+
+def _ink_hint(dL: float, da: float, db: float) -> str | None:
+    """Which ink a strip's average color shift (measured minus predicted)
+    suggests was missing."""
+    if db < -5 and db <= da:
+        return "yellow"
+    if da < -5:
+        return "magenta"
+    if dL > 4 and da > 1 and db > 1:
+        return "cyan"
+    if dL > 4:
+        return "black"
+    return None
+
+
+def strip_warnings(report_text: str, ti3: Path, ti2: Path) -> dict | None:
+    """Find printed strips whose patches are much worse than the rest.
+
+    profcheck numbers the patches in .ti3 row order; the .ti3 keeps the
+    .ti2's SAMPLE_IDs, and the .ti2 gives each one its printed label (P12)."""
+    try:
+        ids = [r["SAMPLE_ID"] for r in cgats.read(ti3).rows]
+        loc_by_id = {r["SAMPLE_ID"]: r["SAMPLE_LOC"].strip('"') for r in cgats.read(ti2).rows}
+    except Exception:  # noqa: BLE001 - a hint only, never break the result
+        return None
+    strips: dict[str, list[tuple[float, list[float], list[float]]]] = {}
+    for m in _PATCH_FULL_RE.finditer(report_text):
+        n = int(m.group(2))
+        if not 1 <= n <= len(ids):
+            continue
+        loc = loc_by_id.get(ids[n - 1], "")
+        letters = re.match(r"[A-Za-z]*", loc).group(0).upper()
+        if not letters:
+            continue
+        pred = [float(m.group(i)) for i in (3, 4, 5)]
+        meas = [float(m.group(i)) for i in (6, 7, 8)]
+        strips.setdefault(letters, []).append((float(m.group(1)), pred, meas))
+    if len(strips) < 2:
+        return None
+
+    def avg(values):
+        values = list(values)
+        return sum(values) / len(values) if values else 0.0
+
+    # Compare with the typical (median) strip, so two bad strips next to
+    # each other don't hide one another.
+    strip_avgs = [avg(p[0] for p in v) for v in strips.values()]
+    typical = statistics.median(strip_avgs)
+    flagged = []
+    for letters, patches in strips.items():
+        own_avg = avg(p[0] for p in patches)
+        bad = [p for p in patches if p[0] > _STRIP_BAD_DE]
+        if len(bad) >= _STRIP_MIN_BAD and own_avg >= _STRIP_RATIO * typical and own_avg - typical >= _STRIP_MIN_GAP:
+            shift = [avg(p[2][i] - p[1][i] for p in bad) for i in range(3)]
+            flagged.append({
+                "strip": letters,
+                "average_de": round(own_avg, 2),
+                "bad_patches": len(bad),
+                "patches": len(patches),
+                "shift": [round(x, 1) for x in shift],
+                "missing_ink": _ink_hint(*shift),
+            })
+    if not flagged:
+        return None
+    flagged.sort(key=lambda f: csv_import.loc_sort_key(f["strip"]))
+    names = {f["strip"] for f in flagged}
+    others = [p[0] for k, v in strips.items() if k not in names for p in v]
+    all_bad = sum(1 for v in strips.values() for p in v if p[0] > _STRIP_BAD_DE)
+    return {
+        "strips": flagged,
+        "average_de_without": round(avg(others), 2) if others else None,
+        "bad_in_flagged": sum(f["bad_patches"] for f in flagged),
+        "bad_total": all_bad,
     }
 
 
@@ -221,7 +312,27 @@ def run(job_dir: Path, config: JobConfig) -> dict:
         result["profile_id"] = _fingerprint(icc)
         st["result"] = result
         _save_state(job_dir, st)
-    return result
+    return {**result, "strip_warning": strip_warnings(text, ti3, ti2_path(job_dir, config))}
+
+
+def strip_warning_text(warning: dict | None) -> str:
+    """One plain sentence about strips that printed badly, or ''."""
+    if not warning:
+        return ""
+    parts = []
+    for f in warning["strips"]:
+        ink = f" (looks like {f['missing_ink']} ink is missing)" if f["missing_ink"] else ""
+        parts.append(f"strip {f['strip']}: {f['bad_patches']} of {f['patches']} patches off, average ΔE {f['average_de']:.2f}{ink}")
+    names = " and ".join(f["strip"] for f in warning["strips"])
+    text = (
+        "The errors sit in one place on the sheet: " + "; ".join(parts) + ". "
+        "That points at the print (blocked nozzles, a printhead section, a smear), not at the profile. "
+        "Check the sheet, clean the printhead, then print this same check chart again "
+        "(don't make a new one), measure it and upload the new export."
+    )
+    if warning.get("average_de_without") is not None:
+        text += f" Without strip{'s' if len(warning['strips']) > 1 else ''} {names} the average is ΔE {warning['average_de_without']:.2f}."
+    return text
 
 
 def status(job_dir: Path, config: JobConfig) -> dict:
@@ -234,6 +345,8 @@ def status(job_dir: Path, config: JobConfig) -> dict:
     if result:
         report = report_path(job_dir, config)
         result = {**result, "raw": report.read_text() if report.is_file() else ""}
+        result["strip_warning"] = strip_warnings(result["raw"], ti3_path(job_dir, config), ti2_path(job_dir, config))
+        result["strip_warning_text"] = strip_warning_text(result["strip_warning"])
         # The profile was rebuilt after this check ran.
         result["outdated"] = result.get("profile_id") != _fingerprint(stages.icc_path(job_dir, config))
     locs = []
