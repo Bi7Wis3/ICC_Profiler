@@ -52,10 +52,21 @@ def test_measured_book_in_d65_is_adapted_to_d50(profiled_job, tmp_path):
     assert name == "Red" and lab != pytest.approx((50, 40, -30))
 
 
-def test_recipes_need_a_profile(colorimeter_job):
+def test_colors_can_be_added_before_the_profile(colorimeter_job):
+    """Spot colors can go in first; their recipes follow when the profile is built."""
     job_dir, config = colorimeter_job
+    spot_colors.add_colors(job_dir, config, [("Red", (50, 40, 30))], "typed")
+    (red,) = spot_colors.status(job_dir, config)["colors"]
+    assert red["device"] is None
     with pytest.raises(PipelineError, match="Build the profile"):
-        spot_colors.add_colors(job_dir, config, [("Red", (50, 40, 30))], "typed")
+        spot_colors.recompute(job_dir, config)
+
+    config.measurement.colorimeter_csv.lab_reference = "D50_2"
+    config.measurement.colorimeter_csv.csv_file = str(write_csv_for_chart(job_dir, config))
+    stages.bind_input(job_dir, config, "colorimeter_csv")
+    assert stages.run_all(job_dir, config)["stopped_at"] is None
+    (red,) = spot_colors.status(job_dir, config)["colors"]
+    assert red["device"] == pytest.approx([50.0, 31.2, 23.4], abs=0.1)
 
 
 def test_recipes_gamut_and_csv(profiled_job):

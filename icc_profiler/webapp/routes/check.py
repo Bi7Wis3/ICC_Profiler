@@ -18,6 +18,9 @@ def generate_check_chart(job_name: str, patch_count: int = Form(check_chart.DEFA
     try:
         require_idle(job_name)
         check_chart.generate(job_dir(job_name), config, patch_count)
+        # The next generate-chart makes a check chart of this size too.
+        config.chart.check_patch_count = patch_count
+        config.save(job_dir(job_name) / "config.json")
     except PipelineError as exc:
         return redirect_to_job(job_name, False, str(exc))
     return redirect_to_job(job_name, True, "Check chart ready. Print it the same way as the main chart.")

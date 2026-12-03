@@ -6,7 +6,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
-from icc_profiler import check_chart, manual_scan, stages, state, target_colors
+from icc_profiler import check_chart, manual_scan, profile_proof, spot_colors, stages, state, target_colors
 from icc_profiler.config import (
     LAB_REFERENCES,
     ChartConfig,
@@ -191,7 +191,8 @@ def edit_job_form(request: Request, job_name: str):
     return templates.TemplateResponse(
         request,
         "job_edit.html",
-        {"config": config, "job_name": job_name, "error": None, "lab_references": LAB_REFERENCES},
+        {"config": config, "job_name": job_name, "error": None, "lab_references": LAB_REFERENCES,
+         "check_patch_count": check_chart.planned_patch_count(job_dir(job_name), config)},
     )
 
 
@@ -213,6 +214,7 @@ def edit_job(
     patch_border_mm: str = Form(""),
     strip_multiple: str = Form(""),
     center_on_page: list[str] = Form([]),
+    check_patch_count: str = Form(""),
     ink_limit: str = Form(""),
     extra_targen_args: str = Form(""),
     extra_printtarg_args: str = Form(""),
@@ -235,7 +237,8 @@ def edit_job(
         return templates.TemplateResponse(
             request,
             "job_edit.html",
-            {"config": config, "job_name": job_name, "error": message, "lab_references": LAB_REFERENCES},
+            {"config": config, "job_name": job_name, "error": message, "lab_references": LAB_REFERENCES,
+             "check_patch_count": check_chart.planned_patch_count(jd, config)},
             status_code=400,
         )
 
@@ -248,6 +251,8 @@ def edit_job(
             config.chart.patch_border_mm = _optional_float(patch_border_mm, "White line between patches")
         if strip_multiple.strip():
             config.chart.strip_multiple = int(_optional_float(strip_multiple, "Patches per strip"))
+        if check_patch_count.strip():
+            config.chart.check_patch_count = int(_optional_float(check_patch_count, "Check chart patches"))
         if center_on_page:  # ["0", "1"] ticked, ["0"] (the hidden field) unticked
             config.chart.center_on_page = "1" in center_on_page
         config.output.black_ink_limit = _optional_float(black_ink_limit, "Black ink limit")
@@ -362,11 +367,29 @@ def job_detail(request: Request, job_name: str):
     icc_file_exists = icc_path(jd, config).is_file()
     icc_current = icc_file_exists and state.is_done(st, "build-profile")
     check = None
+    proof = None
     if config.measurement.method == "colorimeter_csv":
         try:
             check = check_chart.status(jd, config)
         except Exception:  # noqa: BLE001 - best-effort summary, never break the page
             check = None
+        try:
+            proof = profile_proof.status(jd, config)
+        except Exception:  # noqa: BLE001 - best-effort summary, never break the page
+            proof = None
+    try:
+        spot_count = len(spot_colors.load(jd)["colors"])
+    except Exception:  # noqa: BLE001
+        spot_count = 0
+    # Step 3 (print and measure): which measurement files are in for the
+    # current charts.
+    csv_file = config.measurement.colorimeter_csv.csv_file
+    measured = {
+        "main": bool(csv_file) and "colorimeter CSV" not in mismatched_inputs
+        if config.measurement.method == "colorimeter_csv"
+        else bool(config.measurement.scanner.test_chart_scan) and "test chart scan" not in mismatched_inputs,
+        "check": bool(check and check.get("export")),
+    }
 
     return templates.TemplateResponse(
         request,
@@ -389,6 +412,10 @@ def job_detail(request: Request, job_name: str):
             "manual_scan_progress": manual_scan_progress,
             "manual_scan_stale": manual_scan_stale,
             "check": check,
+            "proof": proof,
+            "spot_count": spot_count,
+            "measured": measured,
+            "check_planned": check_chart.planned_patch_count(jd, config) if config.measurement.method == "colorimeter_csv" else 0,
             "check_patch_default": check_chart.DEFAULT_PATCH_COUNT,
             "check_patch_range": check_chart.PATCH_COUNT_RANGE,
             "ok": request.query_params.get("ok"),

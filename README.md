@@ -271,10 +271,30 @@ chart down each printed column: A1, A2, … to the end of column A, then
 B1, … Rows named `Standard…` are skipped, only the chosen SCI/SCE mode is
 used, and an Ill/Obs column that doesn't match the job's setting is refused.
 
+## The workflow on the job page
+
+The job page lists the whole flow, top to bottom:
+
+1. **Colors you care about** (optional): custom target colors (device
+   values, printed on the chart as extra patches) and spot colors (Pantone
+   or any L\*a\*b\* color). Add them first: target colors go on the chart,
+   spot colors go on the profile proof and get recipes once the profile
+   exists.
+2. **Generate the charts**: `generate-chart` makes the main chart *and*
+   (colorimeter jobs) the check chart, so both are printed in one go
+   ("Download both charts (one PDF)"). The check chart size is under Edit
+   settings (`chart.check_patch_count`; 0 = none).
+3. **Print and measure** both, and upload both exports.
+4. `import-measurements`, `build-profile`, `verify`.
+5. **Check the profile** with the check chart readings.
+6. **Profile proof**: known colors printed *through* the profile.
+7. **Spot color recipes**.
+
 ## Check chart (real accuracy test)
 
-Colorimeter jobs only. After the profile is built, make a small second
-chart on the job page (or `python -m icc_profiler check-chart --job NAME`).
+Colorimeter jobs only. `generate-chart` makes it together with the main
+chart (or make a new one on its own on the job page, or with
+`python -m icc_profiler check-chart --job NAME`).
 Its patches are random points that fall between the main chart's patches,
 and its strips are labelled P, Q, … so the two sheets can't be mixed up.
 Print it the same way, measure it with the same settings, upload the export
@@ -288,10 +308,28 @@ those strips. That is a printing fault (blocked nozzles, a printhead
 section), not a profile fault: clean the head, print the same check chart
 again, measure it and upload the new export.
 
+## Profile proof (printed through the profile)
+
+The check chart tests how well the profile *describes* the printer: its
+patches are plain device values. The profile proof tests what you get when
+you *use* it. Colorimeter jobs, once the profile is built: "Make profile
+proof" on the job page. The targets are the 24 ColorChecker colors, 16
+extra neutrals, saturated, pastel and dark colors, 20 colors from inside the
+printer's own gamut, and your spot colors. Each is converted to device values
+the way a RIP or Photoshop does it (the profile's B2A table, relative
+colorimetric, `xicclu -fb`), printed with no color management (strips L, M,
+…), measured, and compared with the color that was asked for (ΔE2000).
+Colors the printer can't reach (the closest printable color is more than 1
+ΔE away) are listed as out of gamut and kept out of the main average. The
+result also gives the print's distance from what the profile expected for
+the values sent, and warns when errors cluster in one printed strip. Files
+go to `08_proof/`.
+
 ## Spot colors (Pantone and other named colors)
 
-Colorimeter jobs, once the profile is built: "Spot colors (Pantone)" on the
-job page. Add colors by uploading a colorimeter export of your swatch book
+Colorimeter jobs: "Spot colors" on the job page. Colors can be added before
+the chart is printed; their recipes are looked up as soon as the profile is
+built. Add colors by uploading a colorimeter export of your swatch book
 (with the names listed in measuring order if the software calls them
 Sample1, Sample2, …) or by typing `name; L; a; b` in D50/2°. Each color gets
 a CMYK recipe looked up backwards in the profile (`xicclu -fif`, relative

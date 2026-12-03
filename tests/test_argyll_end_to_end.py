@@ -16,6 +16,7 @@ from icc_profiler import (
     check_chart,
     cht_geometry,
     csv_import,
+    profile_proof,
     spot_colors,
     stages,
     state,
@@ -108,6 +109,23 @@ def test_colorimeter_pipeline_with_real_argyll(jobs_root, colorspace):
     assert (stages.ti3_dir(job_dir) / f"{config.job_name}_plus.icc").is_file()
     spot_colors.recompute(job_dir, config)
     assert not spot_colors.status(job_dir, config)["outdated"]
+
+    # Profile proof: targets converted through the real profile's B2A table,
+    # read back as if each printed exactly where the profile expects.
+    count = profile_proof.generate(job_dir, config)
+    assert count == len(profile_proof.REFERENCE_COLORS) + len(profile_proof.gamut_samples(config)) + 2  # + 2 spot colors
+    st = profile_proof._load(job_dir)
+    lines = ["Name,L*,a*,b*"]
+    rows = cgats.read(profile_proof.ti2_path(job_dir, config)).rows
+    for i, row in enumerate(sorted(rows, key=lambda r: csv_import.loc_sort_key(r["SAMPLE_LOC"])), 1):
+        p = st["patches"].get(row["SAMPLE_ID"])
+        L, a, b = p["expected"] if p else (95.0, 0.0, -2.0)
+        lines.append(f"Sample{i},{L:.2f},{a:.2f},{b:.2f}")
+    profile_proof.save_export(job_dir, config, "\n".join(lines).encode(), ".csv")
+    summary = profile_proof.evaluate(job_dir, config)
+    assert summary["printer"]["average"] < 0.1  # read back exactly as expected
+    assert summary["in_gamut"] or summary["out_of_gamut"]
+    assert all(r["loc"][0] in "LMNO" for r in profile_proof.status(job_dir, config)["result"]["rows"])
 
 
 def test_regenerated_chart_leaves_no_old_pages(jobs_root):

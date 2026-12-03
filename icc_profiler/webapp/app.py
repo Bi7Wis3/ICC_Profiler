@@ -17,6 +17,7 @@ from icc_profiler.webapp.routes import (
     manual_scan,
     measurements,
     pipeline,
+    proof,
     results,
     spot,
 )
@@ -66,3 +67,4 @@ app.include_router(manual_scan.router)
 app.include_router(results.router)
 app.include_router(check.router)
 app.include_router(spot.router)
+app.include_router(proof.router)

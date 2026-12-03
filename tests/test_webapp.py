@@ -196,8 +196,8 @@ def test_check_chart_flow(client):
     from icc_profiler.config import JobConfig
 
     config = JobConfig.load(jd / "config.json")
-    r = client.post("/jobs/web_check/check/upload", files={"file": ("c.csv", b"x")}, headers=ORIGIN, follow_redirects=False)
-    assert "error=" in r.headers["location"]  # no check chart yet
+    # generate-chart made the check chart too, so both print in one go.
+    assert (jd / "06_check" / "web_check_check.ti2").is_file()
     r = client.post("/jobs/web_check/check/generate", data={"patch_count": "5"}, headers=ORIGIN, follow_redirects=False)
     assert "error=" in r.headers["location"]  # too few patches
     r = client.post("/jobs/web_check/check/generate", data={"patch_count": "40"}, headers=ORIGIN, follow_redirects=False)
@@ -237,8 +237,10 @@ def test_spot_colors_page(client):
     from icc_profiler.config import JobConfig
 
     config = JobConfig.load(jd / "config.json")
+    # Spot colors can be added before the profile; the recipe follows later.
     r = client.post("/jobs/web_spot/spot/add-typed", data={"lines": "Red; 50; 40; 30"}, headers=ORIGIN, follow_redirects=False)
-    assert "error=" in r.headers["location"] and r.headers["location"].startswith("/jobs/web_spot/spot")
+    assert "ok=" in r.headers["location"] and "follow" in r.headers["location"]
+    assert "after the profile is built" in client.get("/jobs/web_spot/spot").text
 
     csv_bytes = write_csv_for_chart(jd, config, dest=jd / "m.csv").read_bytes()
     client.post("/jobs/web_spot/measurements/upload-csv", files={"file": ("m.csv", csv_bytes)}, headers=ORIGIN)
@@ -264,3 +266,27 @@ def test_spot_colors_page(client):
     assert "Proof sheet export" in client.get("/jobs/web_spot/spot").text
     r = client.post("/jobs/web_spot/spot/remove", data={"name": "Blue"}, headers=ORIGIN, follow_redirects=False)
     assert "Blue" not in client.get("/jobs/web_spot/spot").text.split("Add colors")[0]
+
+
+def test_workflow_page_both_charts_and_proof(client):
+    from PIL import Image
+
+    _create(client, "web_flow")
+    page = client.get("/jobs/web_flow").text
+    for step in ("Colors you care about", "Generate the charts", "Print and measure", "Profile proof"):
+        assert step in page
+    assert page.index("Colors you care about") < page.index("Generate the charts") < page.index("Print and measure")
+
+    assert _run_stage(client, "web_flow", "generate-chart")["state"] == "ok"
+    jd = JOBS_ROOT / "web_flow"
+    assert (jd / "06_check" / "web_flow_check.ti2").is_file()  # made together with the main chart
+    # The fake printtarg writes no TIFFs; put one page in each chart folder.
+    for path in (jd / "01_chart" / "web_flow.tif", jd / "06_check" / "web_flow_check.tif"):
+        Image.new("CMYK", (40, 60), (0, 0, 0, 0)).save(path, dpi=(100, 100))
+    r = client.get("/jobs/web_flow/charts/all.pdf")
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
+    assert b"both_charts" not in r.content and "chart_and_check_chart" in r.headers["content-disposition"]
+    assert "Download both charts" in client.get("/jobs/web_flow").text
+
+    r = client.post("/jobs/web_flow/proof/generate", headers=ORIGIN, follow_redirects=False)
+    assert "error=" in r.headers["location"] and "profile" in r.headers["location"]

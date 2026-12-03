@@ -57,7 +57,7 @@ async def add_measured(job_name: str, file: UploadFile, names: str = Form("")):
         count = spot_colors.add_colors(job_dir(job_name), config, colors, "measured")
     except PipelineError as exc:
         return _back(job_name, False, str(exc))
-    return _back(job_name, True, f"Added {count} color(s) and looked up their recipes.")
+    return _back(job_name, True, f"Added {count} color(s)." + (" Recipes looked up in the profile." if spot_colors.profile_ready(job_dir(job_name), config) else " Their recipes follow once the profile is built."))
 
 
 @router.post("/jobs/{job_name}/spot/add-typed")
@@ -71,7 +71,7 @@ def add_typed(job_name: str, lines: str = Form("")):
         count = spot_colors.add_colors(job_dir(job_name), config, colors, "typed")
     except PipelineError as exc:
         return _back(job_name, False, str(exc))
-    return _back(job_name, True, f"Added {count} color(s) and looked up their recipes.")
+    return _back(job_name, True, f"Added {count} color(s)." + (" Recipes looked up in the profile." if spot_colors.profile_ready(job_dir(job_name), config) else " Their recipes follow once the profile is built."))
 
 
 @router.post("/jobs/{job_name}/spot/remove")

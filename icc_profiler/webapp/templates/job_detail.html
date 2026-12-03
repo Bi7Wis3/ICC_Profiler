@@ -42,58 +42,232 @@
 {% endif %}
 
 <section class="card">
-  <h2>Pipeline stages</h2>
+  <h2>Workflow</h2>
+  <p><small>Work from top to bottom. Colors you care about go in first, because they are printed on the chart;
+     then both charts are made and printed together, and the rest follows from the measurements.</small></p>
   <table class="stage-table">
-    <thead><tr><th>Stage</th><th>Status</th><th>Actions</th></tr></thead>
+    <thead><tr><th>#</th><th>Step</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>
-      {% for s in stage_rows %}
       <tr>
-        <td>{{ s.name }}</td>
+        <td>1</td>
+        <td><a href="#colors">Colors you care about</a> <small>(optional)</small><br>
+            <small>custom target colors (printed on the chart){% if config.measurement.method == "colorimeter_csv" %} and spot colors (Pantone, Lab){% endif %}</small></td>
+        <td>{% if colors or spot_count %}<span class="pill pill-done">{{ colors|length }} target{% if config.measurement.method == "colorimeter_csv" %} · {{ spot_count }} spot{% endif %}</span>
+            {% else %}<small>none (optional)</small>{% endif %}</td>
+        <td><a href="#colors">add</a>{% if config.measurement.method == "colorimeter_csv" %} · <a href="/jobs/{{ job_name }}/spot">spot colors</a>{% endif %}</td>
+      </tr>
+      {% set ns = namespace(n=1) %}
+      {% for s in stage_rows %}
+      {% set ns.n = ns.n + 1 %}
+      <tr>
+        <td>{{ ns.n }}</td>
+        <td>{% if s.name == "generate-chart" %}<a href="#charts">Generate the charts</a><br>
+              <small>generate-chart: the main chart{% if check_planned %} + a check chart of {{ check_planned }} patches{% endif %}</small>
+            {% else %}{{ s.name }}{% endif %}</td>
         <td>{% if s.done %}<span class="pill pill-done">done</span>{% else %}<span class="pill pill-pending">pending</span>{% endif %}
             {% if s.stale %}<small title="It was marked done, but an earlier stage ran after it, so its output is out of date.">(out of date)</small>{% endif %}</td>
         <td>
           <form method="post" action="/jobs/{{ job_name }}/stage/{{ s.name }}" style="display:inline"
-                {% if s.name == "generate-chart" and later_work %}onsubmit="return confirm('Regenerate the chart? This reshuffles every patch, so anything already printed or measured for this job has to be printed and measured again.');"{% endif %}>
+                {% if s.name == "generate-chart" and later_work %}onsubmit="return confirm('Regenerate the charts? This reshuffles every patch, so anything already printed or measured for this job has to be printed and measured again.');"{% endif %}>
             <button type="submit" class="stage-button">{{ "Re-run" if s.done else "Run" }}</button>
           </form>
           <a href="/jobs/{{ job_name }}/logs/{{ s.name }}" target="_blank">log</a>
         </td>
       </tr>
+      {% if s.name == "generate-chart" %}
+      {% set ns.n = ns.n + 1 %}
+      <tr>
+        <td>{{ ns.n }}</td>
+        <td><a href="#measure">Print and measure</a><br>
+            <small>{% if config.measurement.method == "colorimeter_csv" %}print both charts (one PDF), measure them, upload both exports{% else %}print the chart, scan it together with the IT8 target{% endif %}</small></td>
+        <td>{% if measured.main %}<span class="pill pill-done">chart measured</span>{% else %}<span class="pill pill-pending">chart: waiting</span>{% endif %}
+            {% if check and check.has_chart %}
+              {% if measured.check %}<span class="pill pill-done">check measured</span>{% else %}<span class="pill pill-pending">check: waiting</span>{% endif %}
+            {% endif %}</td>
+        <td><a href="#measure">upload</a></td>
+      </tr>
+      {% endif %}
       {% endfor %}
+      {% if check is not none %}
+      {% set ns.n = ns.n + 1 %}
+      <tr>
+        <td>{{ ns.n }}</td>
+        <td><a href="#check">Check the profile</a><br><small>check chart readings against the profile's predictions</small></td>
+        <td>{% if check.result %}<span class="pill pill-done">avg ΔE {{ "%.2f"|format(check.result.average_de|float) }}</span>{% if check.result.outdated %} <small>(out of date)</small>{% endif %}
+            {% else %}<span class="pill pill-pending">pending</span>{% endif %}</td>
+        <td><a href="#check">open</a></td>
+      </tr>
+      {% endif %}
+      {% if proof is not none %}
+      {% set ns.n = ns.n + 1 %}
+      <tr>
+        <td>{{ ns.n }}</td>
+        <td><a href="#proof">Profile proof</a><br><small>known colors printed through the profile, measured and compared with the target</small></td>
+        <td>{% if proof.result and proof.result.in_gamut %}<span class="pill pill-done">avg ΔE {{ "%.2f"|format(proof.result.in_gamut.average) }}</span>{% if proof.outdated %} <small>(older profile)</small>{% endif %}
+            {% elif proof.has_chart %}<span class="pill pill-pending">print and measure</span>
+            {% else %}<span class="pill pill-pending">pending</span>{% endif %}</td>
+        <td><a href="#proof">open</a></td>
+      </tr>
+      {% set ns.n = ns.n + 1 %}
+      <tr>
+        <td>{{ ns.n }}</td>
+        <td><a href="/jobs/{{ job_name }}/spot">Spot color recipes</a> <small>(if you added spot colors)</small><br><small>CMYK recipes from the profile, refined with a spot proof sheet</small></td>
+        <td>{% if spot_count %}<span class="pill {{ 'pill-done' if icc_exists else 'pill-pending' }}">{{ spot_count }} color{{ "s" if spot_count != 1 }}</span>{% else %}<small>—</small>{% endif %}</td>
+        <td><a href="/jobs/{{ job_name }}/spot">open</a></td>
+      </tr>
+      {% endif %}
     </tbody>
   </table>
   <form method="post" action="/jobs/{{ job_name }}/run" class="form-inline"
-        onsubmit="if (this.regenerate_chart.checked) { return confirm('Regenerate the chart too? Anything already printed or measured for this job has to be redone.'); } return true;">
+        onsubmit="if (this.regenerate_chart.checked) { return confirm('Regenerate the charts too? Anything already printed or measured for this job has to be redone.'); } return true;">
     <button type="submit" class="stage-button">Run all remaining stages</button>
-    <label class="check"><input type="checkbox" name="force" value="true"> re-run every stage after the chart</label>
-    <label class="check"><input type="checkbox" name="regenerate_chart" value="true"> also regenerate the chart</label>
+    <label class="check"><input type="checkbox" name="force" value="true"> re-run every stage after the charts</label>
+    <label class="check"><input type="checkbox" name="regenerate_chart" value="true"> also regenerate the charts</label>
   </form>
   <p><a href="/jobs/{{ job_name }}/results">View results &rarr;</a>
      {% if icc_exists %} &middot; <a href="/jobs/{{ job_name }}/profile.icc">Download .icc profile</a>{% endif %}
-     {% if icc_exists and config.measurement.method == "colorimeter_csv" %} &middot; <a href="/jobs/{{ job_name }}/spot">Spot colors (Pantone)</a>{% endif %}
      {% if icc_outdated %}<small>(the last built profile is out of date — re-run "build-profile")</small>{% endif %}</p>
 </section>
 
-<section class="card">
-  <h2>Chart</h2>
+<section class="card" id="colors">
+  <h2>1. Colors you care about <small>(optional, before the charts)</small></h2>
+  {% if config.measurement.method == "colorimeter_csv" %}
+  <p><strong>Spot colors</strong> (Pantone or any L*a*b* color, e.g. measured from your swatch book):
+     <a href="/jobs/{{ job_name }}/spot">add them on the spot colors page</a>{% if spot_count %} ({{ spot_count }} added){% endif %}.
+     They are printed on the profile proof, to test the profile on exactly those colors, and get their
+     CMYK recipes as soon as the profile is built.</p>
+  {% endif %}
+  <h3>Custom target colors</h3>
+  <p><small>Device values (CMYK/RGB) you specifically care about, merged into the chart as real measured patches.
+     Add them before generating the charts; adding one later means regenerating and reprinting.</small></p>
+  <div id="target-colors-list">
+  {% if colors %}
+  <table class="colors-table">
+    <thead><tr><th>Name</th><th>Device value</th><th>Target Lab (reference)</th><th></th></tr></thead>
+    <tbody>
+      {% for c in colors %}
+      <tr>
+        <td>{{ c.name }}</td>
+        <td>{{ c.device_value }}</td>
+        <td>{{ c.target_lab or "—" }}</td>
+        <td>
+          <form method="post" action="/jobs/{{ job_name }}/colors/remove" class="target-color-remove-form" style="display:inline">
+            <input type="hidden" name="name" value="{{ c.name }}">
+            <button type="submit">Remove</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">No custom colors yet.</p>
+  {% endif %}
+  </div>
+
+  <div class="color-picker" data-colorspace="{{ config.chart.colorspace }}">
+    <label>Pick color from a PDF
+      <input type="file" id="color-picker-file" accept=".pdf,application/pdf">
+    </label>
+    <p><small>Open a PDF (e.g. a printed chart or proof) and click anywhere on the rendered
+       page below to sample that pixel's color into the fields in the form below. Give it a name and
+       click "Add target color"; the PDF stays open, so you can pick the next color right away. The sampled
+       value is approximate &mdash; it's the on-screen color of the rendered page, not a direct
+       device measurement.</small></p>
+    <div id="color-picker-preview" class="color-picker-preview" hidden>
+      <div>
+        <canvas id="color-picker-canvas"></canvas>
+        <div id="color-picker-page-controls" class="color-picker-page-controls" hidden>
+          <label>Page <input type="number" id="color-picker-page" min="1" value="1"></label>
+          / <span id="color-picker-page-total">1</span>
+          <button type="button" id="color-picker-page-go">Go</button>
+        </div>
+      </div>
+      <div class="color-picker-readout">
+        <span id="color-picker-swatch" class="color-swatch"></span>
+        <span id="color-picker-value">&mdash;</span>
+      </div>
+    </div>
+  </div>
+
+  <p id="target-colors-message" class="flash" hidden></p>
+  <form method="post" action="/jobs/{{ job_name }}/colors/add" class="form" id="target-color-add-form">
+    <label>Name <input type="text" name="name" required pattern="[A-Za-z0-9_\-][A-Za-z0-9_.\-]*" maxlength="100"
+                       title="Letters, digits, _ - and . only; no spaces"></label>
+
+    {% if config.chart.colorspace == "CMYK" %}
+    <input type="hidden" name="input_mode" value="cmyk">
+    <div class="form-row">
+      <label>C % <input type="number" name="cmyk_c" id="color-field-cmyk-c" min="0" max="100" step="0.1" required></label>
+      <label>M % <input type="number" name="cmyk_m" id="color-field-cmyk-m" min="0" max="100" step="0.1" required></label>
+      <label>Y % <input type="number" name="cmyk_y" id="color-field-cmyk-y" min="0" max="100" step="0.1" required></label>
+      <label>K % <input type="number" name="cmyk_k" id="color-field-cmyk-k" min="0" max="100" step="0.1" required></label>
+    </div>
+    <small>Device percentages (0-100), matching this job's CMYK colorspace.</small>
+    {% elif config.chart.colorspace == "GRAY" %}
+    <input type="hidden" name="input_mode" value="gray">
+    <label>K % <input type="number" name="gray_value" id="color-field-gray" min="0" max="100" step="0.1" required></label>
+    <small>Device percentage (0-100), matching this job's Gray colorspace.</small>
+    {% else %}
+    <input type="hidden" name="input_mode" value="hex">
+    <label>Hex value <input type="text" name="hex_value" id="color-field-hex" placeholder="#3366CC"></label>
+    <small>RGB device color, matching this job's RGB colorspace.</small>
+    {% endif %}
+
+    <label>Target Lab (optional, for reference only) <input type="text" name="target_lab" placeholder="e.g. 45.2,12.1,-30.4"></label>
+    <button type="submit">Add target color</button>
+    <small>Note: this takes effect on the next "generate-chart" run (regenerating the chart).</small>
+  </form>
+</section>
+
+<section class="card" id="charts">
+  <h2>2. Charts</h2>
   {% if chart_files %}
+    <h3>Main chart</h3>
     {% for f in chart_files %}
       <img class="chart-thumb" src="/jobs/{{ job_name }}/chart/preview/{{ f }}" alt="{{ f }}">
     {% endfor %}
+    {% if check and check.has_chart %}
+    <h3>Check chart <small>({{ check.patch_count }} patches, {{ check.first_loc }} … {{ check.last_loc }})</small></h3>
+    {% for f in check.pages %}
+      <img class="chart-thumb" src="/jobs/{{ job_name }}/check/preview/{{ f }}" alt="{{ f }}">
+    {% endfor %}
+    {% endif %}
     <p>
+      {% if check and check.has_chart %}
+      <a href="/jobs/{{ job_name }}/charts/all.pdf"><button type="button">Download both charts (one PDF)</button></a>
+      <a href="/jobs/{{ job_name }}/chart/download.pdf"><button type="button">Main chart PDF</button></a>
+      <a href="/jobs/{{ job_name }}/check/download.pdf"><button type="button">Check chart PDF</button></a>
+      {% else %}
       <a href="/jobs/{{ job_name }}/chart/download.pdf"><button type="button">Download PDF</button></a>
+      {% endif %}
     </p>
-    <p><small>Print the PDF at 100% / actual size — turn off "fit to page" or
-       "scale to fit" in your print dialog, and turn off any printer color
-       management, so the patches print at the true size and values.</small></p>
+    <p><small>Print at 100% / actual size — turn off "fit to page" or "scale to fit" in your print dialog, and
+       turn off any printer color management, so the patches print at the true size and values.
+       {% if check and check.has_chart %}Print both on the same paper in the same session.{% endif %}</small></p>
   {% else %}
-    <p class="empty">No chart generated yet — run the "generate-chart" stage above.</p>
+    <p class="empty">No charts yet — run "Generate the charts" in the workflow above{% if check_planned %}
+       (it makes the main chart and a check chart of {{ check_planned }} patches){% endif %}.</p>
+  {% endif %}
+  {% if check is not none and chart_files %}
+  <details><summary><small>Make a new check chart only</small></summary>
+    <form method="post" action="/jobs/{{ job_name }}/check/generate" class="form-inline"
+          {% if check.has_chart %}onsubmit="return confirm('Make a new check chart? The current one and its readings no longer count.');"{% endif %}>
+      <label>Patches
+        <input type="number" name="patch_count" value="{{ check.patch_count or check_planned or check_patch_default }}"
+               min="{{ check_patch_range[0] }}" max="{{ check_patch_range[1] }}" style="width:6em">
+      </label>
+      <button type="submit">Make a new check chart</button>
+      <small>Keeps the main chart. The number is also used the next time the charts are generated.</small>
+    </form>
+  </details>
   {% endif %}
 </section>
 
-<section class="card">
+<section class="card" id="measure">
+  <h2>3. Print and measure</h2>
   {% if config.measurement.method == "scanner" %}
-  <h2>Scanner measurements</h2>
+  <h3>Scanner measurements</h3>
   <p class="warning">⚠ None of the uploads below are the chart TIFF/PDF generated above —
      that file is for <strong>printing only</strong>. Every upload here is either a
      <strong>scanned image</strong> of a physical printed page, or data that came from
@@ -179,7 +353,7 @@
     </form>
   </div>
   {% else %}
-  <h2>Colorimeter CSV import</h2>
+  <h3>Main chart: colorimeter export</h3>
 
   {% set lab_ref = config.measurement.colorimeter_csv.lab_reference %}
   <div class="{{ 'notice' if lab_ref else 'warning' }}">
@@ -251,149 +425,127 @@
   <small>Readings from an older version of the chart were set aside; they don't match the current chart.</small>
   {% endif %}
   {% endif %}
+  {% if check and check.has_chart %}
+  <h3>Check chart: colorimeter export</h3>
+  <p><small>Measure the check chart ({{ check.first_loc }} … {{ check.last_loc }}) exactly like the main chart, with the same
+     settings{% if config.measurement.colorimeter_csv.match_by == "order" %}, down each column, in a new list in the
+     colorimeter software{% endif %}.</small></p>
+  <form method="post" action="/jobs/{{ job_name }}/check/upload" enctype="multipart/form-data">
+    <label>Check chart export (.csv or .xlsx)
+      <input type="file" name="file" accept=".csv,.txt,.xlsx" required>
+    </label>
+    <button type="submit">Upload</button>
+    <small>Current: {{ check.export or "none" }}</small>
+  </form>
+  {% endif %}
 </section>
 
 {% if check is not none %}
-<section class="card">
-  <h2>Check chart (real accuracy test)</h2>
-  <p>"verify" only compares the profile with the patches it was built from. For a real test,
-     print a small second chart with <em>different</em> patches, measure it exactly like the main
-     chart (same paper, same {{ config.measurement.colorimeter_csv.specular or "SCI/SCE" }} and
-     illuminant settings), and upload the export here.</p>
-  <p><small>Print it like the main chart: straight to the printer, with no profile and no color
-     management. The printed sheet will not look different from before; the profile is tested
-     here, by comparing its predictions with your readings. The profile only changes a print when
-     a file is converted to it (in your RIP, Acrobat or Photoshop), or through the CMYK recipes on
-     the spot colors page.</small></p>
-  {% if not icc_exists %}<p><small>Build the profile first; the check needs a finished profile.</small></p>{% endif %}
-  <form method="post" action="/jobs/{{ job_name }}/check/generate" class="form-inline"
-        {% if check.has_chart %}onsubmit="return confirm('Make a new check chart? The current one and its readings no longer count.');"{% endif %}>
-    <label>Patches
-      <input type="number" name="patch_count" value="{{ check.patch_count or check_patch_default }}"
-             min="{{ check_patch_range[0] }}" max="{{ check_patch_range[1] }}" style="width:6em">
-    </label>
-    <button type="submit">{{ "Make a new check chart" if check.has_chart else "Make check chart" }}</button>
-  </form>
-  {% if check.has_chart %}
-    {% for f in check.pages %}
-      <img class="chart-thumb" src="/jobs/{{ job_name }}/check/preview/{{ f }}" alt="{{ f }}">
-    {% endfor %}
-    <p><a href="/jobs/{{ job_name }}/check/download.pdf"><button type="button">Download check chart PDF</button></a>
-       <small>{{ check.patch_count }} patches, labelled {{ check.first_loc }} … {{ check.last_loc }}.
-       {% if config.measurement.colorimeter_csv.match_by == "order" %}Measure them in this order, down each column,
-       starting a new list in the colorimeter software.{% endif %}</small></p>
-    <form method="post" action="/jobs/{{ job_name }}/check/upload" enctype="multipart/form-data">
-      <label>Check chart export (.csv or .xlsx)
-        <input type="file" name="file" accept=".csv,.txt,.xlsx" required>
-      </label>
-      <button type="submit">Upload</button>
-      <small>Current: {{ check.export or "none" }}</small>
-    </form>
-    {% if check.export %}
-    <form method="post" action="/jobs/{{ job_name }}/check/run" style="margin-top:8px">
+<section class="card" id="check">
+  <h2>Check the profile (check chart)</h2>
+  <p>"verify" only compares the profile with the patches it was built from. The check chart has <em>different</em>
+     patches: its readings are compared with what the profile predicts for them.</p>
+  <p><small>The check chart is printed like the main chart: straight to the printer, with no profile and no color
+     management. It tests how well the profile describes the printer. To test what printing <em>through</em> the
+     profile gives, use the profile proof below.</small></p>
+  {% if not check.has_chart %}
+    <p class="empty">No check chart yet. It is made together with the main chart (step 2).</p>
+  {% elif not check.export %}
+    <p class="empty">Upload the check chart export in step 3 first.</p>
+  {% else %}
+    <form method="post" action="/jobs/{{ job_name }}/check/run">
       <button type="submit" {{ "disabled" if not icc_exists }}>Check the profile</button>
-      {% if not icc_exists %}<small>Build the profile first (the "build-profile" stage above), then check it here.</small>{% endif %}
+      {% if not icc_exists %}<small>Build the profile first, then check it here.</small>{% endif %}
     </form>
+  {% endif %}
+  {% if check.result %}
+    <p><strong>Result on {{ check.result.patch_count }} new patches:</strong>
+       average ΔE {{ "%.2f"|format(check.result.average_de|float) }},
+       largest {{ "%.2f"|format(check.result.maximum_de|float) }}.
+       {% if check.result.outdated %}<small>(the profile was rebuilt since — click "Check the profile" again)</small>{% endif %}</p>
+    {% if check.result.strip_warning %}
+    <p class="warning">⚠ <strong>Printing problem, not a profile problem:</strong>
+       {{ check.result.strip_warning_text }}</p>
     {% endif %}
-    {% if check.result %}
-      <p><strong>Result on {{ check.result.patch_count }} new patches:</strong>
-         average ΔE {{ "%.2f"|format(check.result.average_de|float) }},
-         largest {{ "%.2f"|format(check.result.maximum_de|float) }}.
-         {% if check.result.outdated %}<small>(the profile was rebuilt since — click "Check the profile" again)</small>{% endif %}</p>
-      {% if check.result.strip_warning %}
-      <p class="warning">⚠ <strong>Printing problem, not a profile problem:</strong>
-         {{ check.result.strip_warning_text }}</p>
-      {% endif %}
-      <p><small>Rough guide: average under 2 is very good, 2–3 is good, above 3 is worth a look
-         (often a measuring slip or a patch measured out of order).</small></p>
-      <details><summary>Per-patch report</summary><pre class="log">{{ check.result.raw }}</pre></details>
-    {% endif %}
+    <p><small>Rough guide: average under 2 is very good, 2–3 is good, above 3 is worth a look
+       (often a measuring slip or a patch measured out of order).</small></p>
+    <details><summary>Per-patch report</summary><pre class="log">{{ check.result.raw }}</pre></details>
   {% endif %}
 </section>
 {% endif %}
 
-<section class="card">
-  <h2>Custom target colors</h2>
-  <p><small>Colors you specifically care about — merged into the chart as real measured patches, not just checked after the fact.</small></p>
-  <div id="target-colors-list">
-  {% if colors %}
-  <table class="colors-table">
-    <thead><tr><th>Name</th><th>Device value</th><th>Target Lab (reference)</th><th></th></tr></thead>
-    <tbody>
-      {% for c in colors %}
-      <tr>
-        <td>{{ c.name }}</td>
-        <td>{{ c.device_value }}</td>
-        <td>{{ c.target_lab or "—" }}</td>
-        <td>
-          <form method="post" action="/jobs/{{ job_name }}/colors/remove" class="target-color-remove-form" style="display:inline">
-            <input type="hidden" name="name" value="{{ c.name }}">
-            <button type="submit">Remove</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+{% if proof is not none %}
+<section class="card" id="proof">
+  <h2>Profile proof (printed through the profile)</h2>
+  <p>{{ proof.target_count }} known colors{% if proof.spot_count %}, including your {{ proof.spot_count }} spot color{{ "s" if proof.spot_count != 1 }},{% endif %}
+     are converted to CMYK with the profile, the way a RIP or Photoshop does it (relative colorimetric). Print the
+     proof with no color management, measure it, and every patch is compared with the color that was asked for.
+     This tests what you actually get when you print with this profile.</p>
+  {% if not proof.profile_ready %}
+    <p class="empty">Build the profile first.</p>
   {% else %}
-  <p class="empty">No custom colors yet.</p>
+    <form method="post" action="/jobs/{{ job_name }}/proof/generate"
+          {% if proof.has_chart %}onsubmit="return confirm('Make a new profile proof? The current one and its readings no longer count.');"{% endif %}>
+      <button type="submit">{{ "Make a new profile proof" if proof.has_chart else "Make profile proof" }}</button>
+    </form>
   {% endif %}
-  </div>
-
-  <div class="color-picker" data-colorspace="{{ config.chart.colorspace }}">
-    <label>Pick color from a PDF
-      <input type="file" id="color-picker-file" accept=".pdf,application/pdf">
-    </label>
-    <p><small>Open a PDF (e.g. a printed chart or proof) and click anywhere on the rendered
-       page below to sample that pixel's color into the fields in the form below. Give it a name and
-       click "Add target color"; the PDF stays open, so you can pick the next color right away. The sampled
-       value is approximate &mdash; it's the on-screen color of the rendered page, not a direct
-       device measurement.</small></p>
-    <div id="color-picker-preview" class="color-picker-preview" hidden>
-      <div>
-        <canvas id="color-picker-canvas"></canvas>
-        <div id="color-picker-page-controls" class="color-picker-page-controls" hidden>
-          <label>Page <input type="number" id="color-picker-page" min="1" value="1"></label>
-          / <span id="color-picker-page-total">1</span>
-          <button type="button" id="color-picker-page-go">Go</button>
-        </div>
-      </div>
-      <div class="color-picker-readout">
-        <span id="color-picker-swatch" class="color-swatch"></span>
-        <span id="color-picker-value">&mdash;</span>
-      </div>
-    </div>
-  </div>
-
-  <p id="target-colors-message" class="flash" hidden></p>
-  <form method="post" action="/jobs/{{ job_name }}/colors/add" class="form" id="target-color-add-form">
-    <label>Name <input type="text" name="name" required pattern="[A-Za-z0-9_\-][A-Za-z0-9_.\-]*" maxlength="100"
-                       title="Letters, digits, _ - and . only; no spaces"></label>
-
-    {% if config.chart.colorspace == "CMYK" %}
-    <input type="hidden" name="input_mode" value="cmyk">
-    <div class="form-row">
-      <label>C % <input type="number" name="cmyk_c" id="color-field-cmyk-c" min="0" max="100" step="0.1" required></label>
-      <label>M % <input type="number" name="cmyk_m" id="color-field-cmyk-m" min="0" max="100" step="0.1" required></label>
-      <label>Y % <input type="number" name="cmyk_y" id="color-field-cmyk-y" min="0" max="100" step="0.1" required></label>
-      <label>K % <input type="number" name="cmyk_k" id="color-field-cmyk-k" min="0" max="100" step="0.1" required></label>
-    </div>
-    <small>Device percentages (0-100), matching this job's CMYK colorspace.</small>
-    {% elif config.chart.colorspace == "GRAY" %}
-    <input type="hidden" name="input_mode" value="gray">
-    <label>K % <input type="number" name="gray_value" id="color-field-gray" min="0" max="100" step="0.1" required></label>
-    <small>Device percentage (0-100), matching this job's Gray colorspace.</small>
-    {% else %}
-    <input type="hidden" name="input_mode" value="hex">
-    <label>Hex value <input type="text" name="hex_value" id="color-field-hex" placeholder="#3366CC"></label>
-    <small>RGB device color, matching this job's RGB colorspace.</small>
+  {% if proof.has_chart %}
+    {% if proof.outdated %}<p class="warning">⚠ This proof was made with an earlier version of the profile. Make a new
+       one to test the current profile.</p>{% endif %}
+    {% for f in proof.pages %}
+      <img class="chart-thumb" src="/jobs/{{ job_name }}/proof/preview/{{ f }}" alt="{{ f }}">
+    {% endfor %}
+    <p><a href="/jobs/{{ job_name }}/proof/download.pdf"><button type="button">Download profile proof PDF</button></a>
+       <small>{{ proof.patch_count }} patches (one is paper white), labelled {{ proof.first_loc }} … {{ proof.last_loc }}.
+       Print it at 100% with no color management, like the chart.
+       {% if config.measurement.colorimeter_csv.match_by == "order" %}Measure every patch, white included, down each
+       column, in a new list in the colorimeter software.{% endif %}</small></p>
+    <form method="post" action="/jobs/{{ job_name }}/proof/upload" enctype="multipart/form-data">
+      <label>Profile proof export (.csv or .xlsx)
+        <input type="file" name="file" accept=".csv,.txt,.xlsx" required>
+      </label>
+      <button type="submit">Upload and compare</button>
+      <small>Current: {{ proof.export or "none" }}</small>
+    </form>
+  {% endif %}
+  {% if proof.result %}
+    {% set r = proof.result %}
+    <p>
+      {% if r.in_gamut %}<strong>Colors the printer can reach ({{ r.in_gamut.count }}):</strong>
+        average ΔE {{ "%.2f"|format(r.in_gamut.average) }}, largest {{ "%.2f"|format(r.in_gamut.maximum) }}.{% endif %}
+      {% if r.out_of_gamut %}<br><strong>Out of gamut ({{ r.out_of_gamut.count }}):</strong>
+        average ΔE {{ "%.2f"|format(r.out_of_gamut.average) }} from the target. The printer can't reach these;
+        the profile prints the closest color it can.{% endif %}
+      {% if r.printer %}<br><small>Print vs. what the profile expected for the CMYK sent: average ΔE
+        {{ "%.2f"|format(r.printer.average) }}. If this is high while the check chart is good, look at the print
+        run rather than the profile.</small>{% endif %}
+      {% if r.paper %}<br><small>Paper white measured L* {{ r.paper[0] }} a* {{ r.paper[1] }} b* {{ r.paper[2] }}.</small>{% endif %}
+    </p>
+    {% if r.strip_warning %}
+    <p class="warning">⚠ <strong>Printing problem, not a profile problem:</strong> {{ r.strip_warning_text }}</p>
     {% endif %}
-
-    <label>Target Lab (optional, for reference only) <input type="text" name="target_lab" placeholder="e.g. 45.2,12.1,-30.4"></label>
-    <button type="submit">Add target color</button>
-    <small>Note: this takes effect on the next "generate-chart" run (regenerating the chart).</small>
-  </form>
+    <p><small>Rough guide for colors in gamut: average under 2 is very good, 2–3 is good, above 3 is worth a look.</small></p>
+    <details><summary>Per-color results</summary>
+      <table>
+        <thead><tr><th>Patch</th><th>Color</th><th>Target L*a*b*</th><th>Printed L*a*b*</th><th>Sent (%)</th><th>ΔE</th><th></th></tr></thead>
+        <tbody>
+        {% for p in r.rows %}
+          <tr>
+            <td>{{ p.loc }}</td>
+            <td>{{ p.name }}{% if p.group == "spot" %} <small>(spot)</small>{% endif %}</td>
+            <td><span class="swatch" style="background: {{ p.target_hex }}"></span> <small>{{ p.target|join(" / ") }}</small></td>
+            <td><span class="swatch" style="background: {{ p.measured_hex }}"></span> <small>{{ p.measured|join(" / ") }}</small></td>
+            <td><small>{{ p.device|join(" / ") }}</small></td>
+            <td>{{ "%.2f"|format(p.de) }}</td>
+            <td>{% if p.out_of_gamut %}<small class="pill pill-pending" title="The closest printable color is {{ p.best_de }} ΔE from the target.">out of gamut</small>{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  {% endif %}
 </section>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.5.141/pdf.min.js"></script>

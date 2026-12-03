@@ -34,7 +34,7 @@ DEFAULT_PATCH_COUNT = 40
 PATCH_COUNT_RANGE = (10, 200)
 # Strip letters printed on the check chart. Different from the main chart's
 # A, B, C, ... so the two printed sheets can't be mixed up.
-STRIP_PATTERN = "P-Z"
+STRIP_PATTERN = "P-Z, P-Z"  # P..Z, then PP, PQ, ... (printtarg fails when a range runs out)
 
 _STATE_FILENAME = "check.json"
 
@@ -99,18 +99,25 @@ def strip_warnings(report_text: str, ti3: Path, ti2: Path) -> dict | None:
         loc_by_id = {r["SAMPLE_ID"]: r["SAMPLE_LOC"].strip('"') for r in cgats.read(ti2).rows}
     except Exception:  # noqa: BLE001 - a hint only, never break the result
         return None
-    strips: dict[str, list[tuple[float, list[float], list[float]]]] = {}
+    patches = []
     for m in _PATCH_FULL_RE.finditer(report_text):
         n = int(m.group(2))
         if not 1 <= n <= len(ids):
             continue
-        loc = loc_by_id.get(ids[n - 1], "")
-        letters = re.match(r"[A-Za-z]*", loc).group(0).upper()
-        if not letters:
-            continue
         pred = [float(m.group(i)) for i in (3, 4, 5)]
         meas = [float(m.group(i)) for i in (6, 7, 8)]
-        strips.setdefault(letters, []).append((float(m.group(1)), pred, meas))
+        patches.append((loc_by_id.get(ids[n - 1], ""), float(m.group(1)), pred, meas))
+    return strip_warnings_from(patches)
+
+
+def strip_warnings_from(patches: list[tuple[str, float, list[float], list[float]]]) -> dict | None:
+    """The strip check on (printed label, ΔE, predicted Lab, measured Lab)
+    per patch. Shared with the profile proof (profile_proof.py)."""
+    strips: dict[str, list[tuple[float, list[float], list[float]]]] = {}
+    for loc, de, pred, meas in patches:
+        letters = re.match(r"[A-Za-z]*", loc).group(0).upper()
+        if letters:
+            strips.setdefault(letters, []).append((de, pred, meas))
     if len(strips) < 2:
         return None
 
@@ -206,10 +213,26 @@ def _require_colorimeter(config: JobConfig) -> None:
 # -- actions ------------------------------------------------------------------
 
 
+def planned_patch_count(job_dir: Path, config: JobConfig) -> int:
+    """How many patches generate-chart puts on the check chart (0 = none)."""
+    n = config.chart.check_patch_count
+    if n is None:
+        n = _load_state(job_dir).get("patch_count") or DEFAULT_PATCH_COUNT
+    return int(n)
+
+
 def generate(job_dir: Path, config: JobConfig, patch_count: int = DEFAULT_PATCH_COUNT) -> None:
     """Make a new check chart. Patches are perceptual-space random points
     (targen -R) rather than the main chart's optimised spread, so they fall
     between the training patches instead of on top of them."""
+    with joblock.job_lock(job_dir):
+        generate_unlocked(job_dir, config, patch_count)
+
+
+def generate_unlocked(job_dir: Path, config: JobConfig, patch_count: int) -> None:
+    """generate() for a caller that already holds the job lock: the
+    generate-chart stage makes the check chart together with the main one,
+    so both can be printed in one go."""
     _require_colorimeter(config)
     lo, hi = PATCH_COUNT_RANGE
     if not lo <= patch_count <= hi:
@@ -218,37 +241,36 @@ def generate(job_dir: Path, config: JobConfig, patch_count: int = DEFAULT_PATCH_
     if devclass is None:
         raise PipelineError(f"No targen device-class mapping for colorspace {config.chart.colorspace!r}")
 
-    with joblock.job_lock(job_dir):
-        d = check_dir(job_dir)
-        d.mkdir(parents=True, exist_ok=True)
-        base = basename(job_dir, config)
-        # A previous check chart's pages and results no longer apply. The
-        # old export is kept (renamed), never deleted: it is the user's data.
-        for old in [*chart_tiffs(job_dir), ti3_path(job_dir, config), report_path(job_dir, config)]:
-            old.unlink(missing_ok=True)
-        old_state = _load_state(job_dir)
-        if old_state.get("export"):
-            old_export = d / old_state["export"]
-            if old_export.is_file():
-                old_export.rename(d / f"{old_export.stem}.old-{old_state.get('chart_id', 'x')}{old_export.suffix}")
+    d = check_dir(job_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    base = basename(job_dir, config)
+    # A previous check chart's pages and results no longer apply. The
+    # old export is kept (renamed), never deleted: it is the user's data.
+    for old in [*chart_tiffs(job_dir), ti3_path(job_dir, config), report_path(job_dir, config)]:
+        old.unlink(missing_ok=True)
+    old_state = _load_state(job_dir)
+    if old_state.get("export"):
+        old_export = d / old_state["export"]
+        if old_export.is_file():
+            old_export.rename(d / f"{old_export.stem}.old-{old_state.get('chart_id', 'x')}{old_export.suffix}")
 
-        log = stages.logs_dir(job_dir) / "check-chart.log"
-        targen_argv = [
-            stages._bin("targen", config),
-            "-v",
-            f"-d{devclass}",
-            "-e2",  # two paper-white patches
-            "-s0",
-            "-g0",
-            "-R",
-            f"-f{patch_count}",
-            *stages.targen_ink_args(config),
-            str(base),
-        ]
-        argyll_tools.run(targen_argv, log_file=log, cwd=d)
-        stages._require_file(base.with_suffix(".ti1"), "targen output (.ti1)")
-        stages.print_chart(config, base, log, extra=[f"-x{STRIP_PATTERN}"])
-        _save_state(job_dir, {"chart_id": _fingerprint(ti2_path(job_dir, config)), "patch_count": patch_count})
+    log = stages.logs_dir(job_dir) / "check-chart.log"
+    targen_argv = [
+        stages._bin("targen", config),
+        "-v",
+        f"-d{devclass}",
+        "-e2",  # two paper-white patches
+        "-s0",
+        "-g0",
+        "-R",
+        f"-f{patch_count}",
+        *stages.targen_ink_args(config),
+        str(base),
+    ]
+    argyll_tools.run(targen_argv, log_file=log, cwd=d)
+    stages._require_file(base.with_suffix(".ti1"), "targen output (.ti1)")
+    stages.print_chart(config, base, log, extra=[f"-x{STRIP_PATTERN}"])
+    _save_state(job_dir, {"chart_id": _fingerprint(ti2_path(job_dir, config)), "patch_count": patch_count})
 
 
 def save_export(job_dir: Path, config: JobConfig, data: bytes, suffix: str) -> Path:

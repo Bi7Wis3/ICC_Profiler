@@ -61,6 +61,10 @@ class ChartConfig:
     # Put the chart in the middle of the sheet instead of printtarg's
     # top-left corner; the printable page is then exactly the paper size.
     center_on_page: bool = True
+    # Patches on the check chart, made together with the main chart by
+    # generate-chart (colorimeter jobs) so both print in one go. None = as
+    # many as the last check chart (40 the first time); 0 = no check chart.
+    check_patch_count: int | None = None
     # Total ink limit in percent (CMYK only), e.g. 300. Passed to targen -l
     # so the chart never asks for more ink than the paper can take, and to
     # colprof -l so the profile respects the same limit. None = no limit.
@@ -222,6 +226,9 @@ class JobConfig:
             problems.append("chart.ink_limit must be between 0 and 400 (percent total ink)")
         if not (0 <= (self.chart.patch_border_mm or 0) <= 5):
             problems.append("chart.patch_border_mm must be between 0 and 5 mm")
+        n = self.chart.check_patch_count
+        if n is not None and n != 0 and not (10 <= n <= 200):
+            problems.append("chart.check_patch_count must be 0 (no check chart) or 10-200")
         if self.chart.strip_multiple < 0:
             problems.append("chart.strip_multiple must be 0 (off) or more")
         if self.output.black_ink_limit is not None and not (0 < self.output.black_ink_limit <= 100):

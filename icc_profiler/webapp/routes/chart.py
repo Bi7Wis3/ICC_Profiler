@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from PIL import Image
 
+from icc_profiler import check_chart
 from icc_profiler.stages import chart_dir
 from icc_profiler.webapp.common import job_dir
 
@@ -76,6 +77,16 @@ def chart_download_pdf(job_name: str):
 
     d = chart_dir(job_dir(job_name))
     return pdf_response([d / name for name in files], f"{job_name}_chart.pdf")
+
+
+@router.get("/jobs/{job_name}/charts/all.pdf")
+def all_charts_pdf(job_name: str):
+    """The main chart and the check chart in one PDF, to print in one go."""
+    jd = job_dir(job_name)
+    pages = [chart_dir(jd) / name for name in list_chart_tiffs(job_name)] + check_chart.chart_tiffs(jd)
+    if not pages:
+        raise HTTPException(404, "No chart generated yet for this job")
+    return pdf_response(pages, f"{job_name}_chart_and_check_chart.pdf")
 
 
 def pdf_response(pages: list[Path], filename: str) -> Response:

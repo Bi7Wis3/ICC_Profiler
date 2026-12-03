@@ -61,6 +61,13 @@
         <input type="number" step="1" min="0" name="strip_multiple" value="{{ config.chart.strip_multiple }}">
       </label>
     </div>
+    {% if config.measurement.method == "colorimeter_csv" %}
+    <label>Check chart patches
+      <input type="number" step="1" min="0" max="200" name="check_patch_count" value="{{ check_patch_count }}">
+    </label>
+    <small>"generate-chart" makes the check chart together with the main chart, so you print and measure
+       both in one go. 0 = no check chart. 10–200.</small>
+    {% endif %}
     <input type="hidden" name="center_on_page" value="0">
     <label><input type="checkbox" name="center_on_page" value="1" {% if config.chart.center_on_page %}checked{% endif %}>
       Center the chart on the sheet</label>

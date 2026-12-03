@@ -49,7 +49,7 @@ MAX_NAME_LENGTH = 60
 MAX_COLORS = 200
 # Strip letters of the proof sheet, distinct from the main chart (A...) and
 # the check chart (P...).
-STRIP_PATTERN = "S-Z"
+STRIP_PATTERN = "S-Z, S-Z"  # S..Z, then SS, ST, ... (printtarg fails when a range runs out)
 # Expected CIEDE2000 above this means the color is outside what the printer
 # can reach; the recipe is then the closest printable color.
 OUT_OF_GAMUT_DE = 1.0
@@ -109,6 +109,17 @@ def clean_name(name: str) -> str:
     if len(name) > MAX_NAME_LENGTH or any(ch in name for ch in "\"<>\\"):
         raise PipelineError(f"Spot color name {name!r} is too long or contains \" < > or \\.")
     return name
+
+
+def profile_ready(job_dir: Path, config: JobConfig) -> bool:
+    return state.is_done(stages.load_state(job_dir, config), "build-profile") and stages.icc_path(job_dir, config).is_file()
+
+
+def _recompute_if_ready(job_dir: Path, config: JobConfig) -> None:
+    """Colors can be added before the profile exists (they also go on the
+    profile proof); their recipes are looked up once it is built."""
+    if profile_ready(job_dir, config):
+        recompute(job_dir, config)
 
 
 def _require_profile(job_dir: Path, config: JobConfig) -> Path:
@@ -194,7 +205,7 @@ def add_colors(job_dir: Path, config: JobConfig, colors: list[tuple[str, tuple[f
             raise PipelineError(f"At most {MAX_COLORS} spot colors per job.")
         data["colors"] = list(by_name.values())
         _save(job_dir, data)
-    recompute(job_dir, config)
+    _recompute_if_ready(job_dir, config)
     return len(colors)
 
 
@@ -238,7 +249,7 @@ def set_fixed_recipe(job_dir: Path, config: JobConfig, name: str, values: list[f
             color["correction"] = [0.0, 0.0, 0.0]
             color["rounds"] = 0
         _save(job_dir, data)
-    recompute(job_dir, config)
+    _recompute_if_ready(job_dir, config)
 
 
 # -- recipes --------------------------------------------------------------------
@@ -280,39 +291,44 @@ def recompute(job_dir: Path, config: JobConfig) -> None:
     the profile's local error measured on the proof; the print is expected
     to land at predicted - correction.
     """
+    with joblock.job_lock(job_dir):
+        recompute_unlocked(job_dir, config)
+
+
+def recompute_unlocked(job_dir: Path, config: JobConfig) -> None:
+    """recompute() for a caller that holds the job lock (build-profile)."""
     icc = _require_profile(job_dir, config)
     log = stages.logs_dir(job_dir) / "spot-colors.log"
     # Relative colorimetric: paper white maps to paper white, as for
     # proofing; -fif inverts the accurate forward (A2B) table.
     backward = ["-fif", "-ir", "-pl", *_ink_args(config)]
     forward = ["-ff", "-ir", "-pl"]
-    with joblock.job_lock(job_dir):
-        data = load(job_dir)
-        colors = data["colors"]
-        device = _lookup(config, icc, backward, [c["target_lab"] for c in colors], log)
-        for i, c in enumerate(colors):
-            if c.get("fixed_device"):
-                device[i] = [v / 100 for v in c["fixed_device"]]
-        reachable = _lookup(config, icc, forward, device, log)
-        corrected = [
-            i for i, c in enumerate(colors) if any(c.get("correction", [0, 0, 0])) and not c.get("fixed_device")
+    data = load(job_dir)
+    colors = data["colors"]
+    device = _lookup(config, icc, backward, [c["target_lab"] for c in colors], log)
+    for i, c in enumerate(colors):
+        if c.get("fixed_device"):
+            device[i] = [v / 100 for v in c["fixed_device"]]
+    reachable = _lookup(config, icc, forward, device, log)
+    corrected = [
+        i for i, c in enumerate(colors) if any(c.get("correction", [0, 0, 0])) and not c.get("fixed_device")
+    ]
+    if corrected:
+        aims = [
+            [min(max(r + d, lo), hi) for r, d, lo, hi in zip(reachable[i], colors[i]["correction"], (0, -128, -128), (100, 127, 127))]
+            for i in corrected
         ]
-        if corrected:
-            aims = [
-                [min(max(r + d, lo), hi) for r, d, lo, hi in zip(reachable[i], colors[i]["correction"], (0, -128, -128), (100, 127, 127))]
-                for i in corrected
-            ]
-            new_device = _lookup(config, icc, backward, aims, log)
-            new_predicted = _lookup(config, icc, forward, new_device, log)
-            for i, dev, lab in zip(corrected, new_device, new_predicted):
-                device[i] = dev
-                reachable[i] = [p - d for p, d in zip(lab, colors[i]["correction"])]
-        for c, dev, lab in zip(colors, device, reachable):
-            c["device"] = [round(min(max(v, 0.0), 1.0) * 100, 1) for v in dev]
-            c["expected_lab"] = [round(v, 2) for v in lab]
-            c["expected_de"] = round(delta_e_2000(tuple(c["target_lab"]), tuple(lab)), 2)
-        data["profile_id"] = _fingerprint(icc)
-        _save(job_dir, data)
+        new_device = _lookup(config, icc, backward, aims, log)
+        new_predicted = _lookup(config, icc, forward, new_device, log)
+        for i, dev, lab in zip(corrected, new_device, new_predicted):
+            device[i] = dev
+            reachable[i] = [p - d for p, d in zip(lab, colors[i]["correction"])]
+    for c, dev, lab in zip(colors, device, reachable):
+        c["device"] = [round(min(max(v, 0.0), 1.0) * 100, 1) for v in dev]
+        c["expected_lab"] = [round(v, 2) for v in lab]
+        c["expected_de"] = round(delta_e_2000(tuple(c["target_lab"]), tuple(lab)), 2)
+    data["profile_id"] = _fingerprint(icc)
+    _save(job_dir, data)
 
 
 # -- proof sheet ------------------------------------------------------------------
@@ -343,23 +359,8 @@ def make_proof(job_dir: Path, config: JobConfig) -> None:
                 old_export.rename(d / f"{old_export.stem}.old-{proof.get('chart_id', 'x')}{old_export.suffix}")
 
         log = stages.logs_dir(job_dir) / "spot-colors.log"
-        # targen can't make an empty chart (and crashes on very small ones),
-        # so make the smallest regular one and keep only its white patch.
-        argyll_tools.run(
-            [stages._bin("targen", config), "-v", f"-d{devclass}", "-e1", "-s0", "-g0", "-f0", "-m2", str(base)],
-            log_file=log,
-            cwd=d,
-        )
-        ti1 = base.with_suffix(".ti1")
-        stages._require_file(ti1, "targen output (.ti1)")
-        tables = cgats.read_tables(ti1)
-        fields = _DEVICE_FIELDS[config.chart.colorspace]
-        white = [r for r in tables[0].rows if all(float(r[f]) == 0 for f in fields)][:1]
-        tables[0].rows = white
-        cgats.write_tables(ti1, tables)
         patches = [{"name": c["name"], "device_value": c["device"]} for c in data["colors"]]
-        target_colors.merge_into_ti1(ti1, patches, config.chart.colorspace)
-        stages.print_chart(config, base, log, extra=[f"-x{STRIP_PATTERN}"])
+        write_patch_chart(config, base, patches, STRIP_PATTERN, log)
 
         data["proof"] = {
             "chart_id": _fingerprint(proof_ti2_path(job_dir, config)),
@@ -372,6 +373,29 @@ def make_proof(job_dir: Path, config: JobConfig) -> None:
             },
         }
         _save(job_dir, data)
+
+
+def write_patch_chart(config: JobConfig, base: Path, patches: list[dict], strip_pattern: str, log: Path) -> None:
+    """A printable chart of exactly these patches ({"name", "device_value"
+    in percent}) plus one paper white: <base>.ti1/.ti2/.cht/.tif. Shared
+    with the profile proof (profile_proof.py)."""
+    devclass = stages._DEVCLASS_BY_COLORSPACE.get(config.chart.colorspace)
+    # targen can't make an empty chart (and crashes on very small ones),
+    # so make the smallest regular one and keep only its white patch.
+    argyll_tools.run(
+        [stages._bin("targen", config), "-v", f"-d{devclass}", "-e1", "-s0", "-g0", "-f0", "-m2", str(base)],
+        log_file=log,
+        cwd=base.parent,
+    )
+    ti1 = base.with_suffix(".ti1")
+    stages._require_file(ti1, "targen output (.ti1)")
+    tables = cgats.read_tables(ti1)
+    fields = _DEVICE_FIELDS[config.chart.colorspace]
+    white = [r for r in tables[0].rows if all(float(r[f]) == 0 for f in fields)][:1]
+    tables[0].rows = white
+    cgats.write_tables(ti1, tables)
+    target_colors.merge_into_ti1(ti1, patches, config.chart.colorspace)
+    stages.print_chart(config, base, log, extra=[f"-x{strip_pattern}"])
 
 
 def save_proof_export(job_dir: Path, config: JobConfig, content: bytes, suffix: str) -> None:
@@ -577,6 +601,7 @@ def status(job_dir: Path, config: JobConfig) -> dict:
         row = dict(c)
         row["target_hex"] = lab_d50_to_hex(*c["target_lab"])
         row["measured_hex"] = lab_d50_to_hex(*c["measured_lab"]) if c.get("measured_lab") else None
+        row.setdefault("device", None)  # no recipe until the profile is built
         row["out_of_gamut"] = c.get("expected_de", 0) > OUT_OF_GAMUT_DE
         row["fixed"] = bool(c.get("fixed_device"))
         row["proof_label"] = labels.get(c["name"])
@@ -598,8 +623,8 @@ def status(job_dir: Path, config: JobConfig) -> dict:
         # Recipes changed since the proof sheet was made: it no longer shows them.
         "proof_stale": proof_ok
         and any(
-            proof.get("recipes", {}).get(c["name"], {}).get("device", c["device"]) != c["device"]
-            or (c.get("measured_device") and c["measured_device"] != c["device"])
+            proof.get("recipes", {}).get(c["name"], {}).get("device", c.get("device")) != c.get("device")
+            or (c.get("measured_device") and c["measured_device"] != c.get("device"))
             for c in data["colors"]
         ),
     }

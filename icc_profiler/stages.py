@@ -263,6 +263,14 @@ def generate_chart(job_dir: Path, config: JobConfig) -> None:
         target_colors.merge_into_ti1(ti1, colors, config.chart.colorspace)
 
     print_chart(config, basename, log)
+    # The check chart is made at the same time, so both are printed and
+    # measured in one go. It only needs a profile when it is evaluated.
+    if config.measurement.method == "colorimeter_csv":
+        from icc_profiler import check_chart  # imports this module
+
+        count = check_chart.planned_patch_count(job_dir, config)
+        if count:
+            check_chart.generate_unlocked(job_dir, config, count)
     _finish(job_dir, config, "generate-chart")
 
 
@@ -570,6 +578,19 @@ def build_profile(job_dir: Path, config: JobConfig) -> None:
     final_icc = icc_path(job_dir, config)
     shutil.copyfile(produced_icc, final_icc)
     _finish(job_dir, config, "build-profile")
+    _update_spot_recipes(job_dir, config)
+
+
+def _update_spot_recipes(job_dir: Path, config: JobConfig) -> None:
+    """Spot colors added before the profile existed get their recipes now.
+    A hint for the spot colors page, never a reason to fail the build."""
+    from icc_profiler import spot_colors  # imports this module
+
+    try:
+        if spot_colors.load(job_dir)["colors"]:
+            spot_colors.recompute_unlocked(job_dir, config)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _with_extra_patches(job_dir: Path, config: JobConfig, src_ti3: Path) -> Path:

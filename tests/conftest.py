@@ -73,7 +73,7 @@ class FakeArgyll:
             out = []
             for line in (input or "").splitlines():
                 v = [float(x) for x in line.split()]
-                if "-fif" in argv:
+                if "-fif" in argv or "-fb" in argv:
                     out.append(f"{(100 - v[0]) / 100:.6f} {max(v[1], 0) / 128:.6f} {max(v[2], 0) / 128:.6f}")
                 else:
                     out.append(f"{100 - 100 * v[0]:.6f} {128 * v[1]:.6f} {128 * v[2]:.6f}")
