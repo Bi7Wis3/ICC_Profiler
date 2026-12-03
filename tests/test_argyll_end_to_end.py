@@ -154,7 +154,9 @@ def test_colorimeter_pipeline_with_real_argyll(jobs_root, colorspace):
             assert str(image.ColorSpace[0]) == space and int(image.Width) == lab_img.width
     profile_proof.save_export(job_dir, config, "\n".join(lines).encode(), ".csv")  # still the CMYK proof's
     rip_proof.save_export(job_dir, config, "with", "lab", "\n".join(lines).encode(), ".csv")
-    assert rip_proof.evaluate(job_dir, config, "with")["all"]["count"] == count
+    summary = rip_proof.evaluate(job_dir, config, "with")
+    assert summary["all"]["count"] == count and summary["in_gamut_bpc"]
+    assert not summary["looks_like_bpc"]  # read back as the profile expects: no BPC
     rs = rip_proof.status(job_dir, config)
     assert rs["ready"] and "with" in rs["runs"] and not rs["both"]
 

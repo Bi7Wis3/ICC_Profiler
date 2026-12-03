@@ -100,6 +100,16 @@ def lab_d50_to_srgb(L: float, a: float, b: float) -> tuple[int, int, int]:
     return xyz_to_srgb(*adapt_xyz(lab_to_xyz(L, a, b, D50_WHITE), D50_WHITE, D65_WHITE))
 
 
+def lab_with_bpc(lab: tuple[float, float, float], black_lab: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Where black point compensation puts a relative colorimetric color:
+    XYZ scaled so that perfect black lands on the printer's black
+    (black_lab, relative) and white stays white (Adobe's BPC, as Acrobat
+    and Photoshop do it when "Use black point compensation" is on)."""
+    xyz = lab_to_xyz(*lab, white=D50_WHITE)
+    black = lab_to_xyz(*black_lab, white=D50_WHITE)
+    return xyz_to_lab(*(b + x * (w - b) / w for x, w, b in zip(xyz, D50_WHITE, black)), white=D50_WHITE)
+
+
 def lab_d65_to_d50(L: float, a: float, b: float) -> tuple[float, float, float]:
     """Lab measured relative to D65 -> Lab relative to D50 (same observer)."""
     xyz_d65 = lab_to_xyz(L, a, b, D65_WHITE)

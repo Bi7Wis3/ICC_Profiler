@@ -603,7 +603,7 @@
 
     {% if rp.runs %}
     <table>
-      <thead><tr><th></th><th>Colors the printer can reach</th><th>Out of gamut</th><th>All colors</th></tr></thead>
+      <thead><tr><th></th><th>Colors the printer can reach</th><th>Same, if printed with black point compensation</th><th>Out of gamut</th><th>All colors</th></tr></thead>
       <tbody>
       {% for run, label in [("with", "With the profile"), ("without", "Without a profile")] %}
         {% set s = rp.runs[run].summary if rp.runs[run] else None %}
@@ -611,13 +611,30 @@
           <td><strong>{{ label }}</strong>{% if rp.runs[run] %}<br><small>{{ rp.runs[run].kind_label }}</small>{% endif %}</td>
           {% if s %}
           <td>{% if s.in_gamut %}{{ de_pill(s.in_gamut.average) }} <small>largest {{ "%.2f"|format(s.in_gamut.maximum) }}</small>{% else %}—{% endif %}</td>
+          <td>{% if s.in_gamut_bpc %}avg ΔE {{ "%.2f"|format(s.in_gamut_bpc.average) }}{% if s.looks_like_bpc %}
+              <small class="pill pill-pending">printed with BPC?</small>{% endif %}{% else %}—{% endif %}</td>
           <td>{% if s.out_of_gamut %}avg ΔE {{ "%.2f"|format(s.out_of_gamut.average) }}{% else %}—{% endif %}</td>
           <td>avg ΔE {{ "%.2f"|format(s.all.average) }}</td>
-          {% else %}<td colspan="3" class="empty">not measured yet</td>{% endif %}
+          {% else %}<td colspan="4" class="empty">not measured yet</td>{% endif %}
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    {% set w = rp.runs["with"].summary if rp.runs["with"] else None %}
+    {% if w and w.looks_like_bpc %}
+    <p class="warning">⚠ <strong>The print with the profile looks like it was made with black point compensation</strong>
+       (it fits {{ "%.2f"|format(w.in_gamut_bpc.average) }} with BPC against {{ "%.2f"|format(w.in_gamut.average) }} without).
+       BPC maps black to the darkest this board reaches{% if rp.black %} (L* {{ "%.0f"|format(rp.black[0]) }}){% endif %} and
+       lifts every color in proportion, most in the darks. It's on by default in Acrobat and Photoshop. To test the
+       profile itself, turn it off (Acrobat: Preferences → Color Management → Conversion options; Photoshop: in the
+       print dialog) and print relative colorimetric.</p>
+    {% endif %}
+    {% if rp.runs_alike is not none and rp.runs_alike < 2 %}
+    <p class="warning">⚠ <strong>The prints with and without the profile are almost the same</strong> (ΔE
+       {{ "%.2f"|format(rp.runs_alike) }} apart). The profile setting probably didn't change what was printed: check
+       that the application really converts with this profile, that the printer driver's own color management is off
+       for the print with the profile, and that the driver isn't converting the colors a second time.</p>
+    {% endif %}
     {% if rp.both and rp.runs["with"].kind != rp.runs["without"].kind %}
     <p class="warning">⚠ The two prints were made from different files (Lab and sRGB), so they're judged against
        slightly different targets. Print both from the same file for a fair comparison.</p>

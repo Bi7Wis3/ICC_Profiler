@@ -71,3 +71,13 @@ def test_rip_proof_encoding():
     enc = rip_proof.encode_targets([[50.0, 20.0, -30.0], [55.0, -37.0, -50.0]])
     assert enc["lab"][1][0] == [50.2, 20.0, -30.0]  # 8-bit L rounds a little
     assert enc["srgb"][1][1][1] > -37.0  # process cyan is outside sRGB: clipped, and judged as clipped
+
+
+def test_black_point_compensation():
+    from icc_profiler.color_convert import lab_with_bpc
+
+    black = (34.28, 2.08, 1.84)  # the Astronova board's darkest
+    assert lab_with_bpc((0.0, 0.0, 0.0), black) == pytest.approx(black, abs=0.01)
+    assert lab_with_bpc((100.0, 0.0, 0.0), black) == pytest.approx((100.0, 0.0, 0.0), abs=0.01)
+    # Measured on that board through Acrobat: ColorChecker Neutral 3.5 printed at L*47.3.
+    assert lab_with_bpc((35.7, 0.0, 0.0), black)[0] == pytest.approx(47.3, abs=0.3)

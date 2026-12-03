@@ -31,12 +31,22 @@ from pathlib import Path
 import pikepdf
 from PIL import Image, ImageCms
 
-from icc_profiler import cgats, chart_layout, csv_import, joblock, profile_proof, target_colors
+from icc_profiler import (
+    cgats,
+    chart_layout,
+    csv_import,
+    joblock,
+    profile_proof,
+    spot_colors,
+    stages,
+    target_colors,
+)
 from icc_profiler.color_convert import (
     delta_e_2000,
     lab_absolute_to_relative,
     lab_d50_to_hex,
     lab_d50_to_srgb,
+    lab_with_bpc,
     srgb_to_lab_d50,
 )
 from icc_profiler.config import JobConfig
@@ -205,6 +215,27 @@ def _check_colors(img: Image.Image, rects: dict, device_by_loc: dict[str, list[f
         raise PipelineError("Couldn't find every patch on the proof page. Make the profile proof again.")
 
 
+# -- black point compensation ------------------------------------------------------
+#
+# Acrobat and Photoshop turn on black point compensation by default. It maps
+# black (L*0) to the darkest the printer can make and lifts everything else
+# in proportion -- up to 10+ L* in the darks of a board that only reaches
+# L*35. That's no profile error, but it isn't what the targets ask for; the
+# result shows both, and says when the print matches BPC better.
+
+
+def profile_black(job_dir: Path, config: JobConfig) -> list[float]:
+    """The darkest color the profile prints (relative): where L*0 goes."""
+    icc = stages.icc_path(job_dir, config)
+    stages._require_file(icc, "built .icc profile")
+    log = stages.logs_dir(job_dir) / "profile-proof.log"
+    device = spot_colors._lookup(config, icc, ["-fb", "-ir", "-pl"], [[0.0, 0.0, 0.0]], log)
+    return [round(v, 2) for v in spot_colors._lookup(config, icc, ["-ff", "-ir", "-pl"], device, log)[0]]
+
+
+BPC_MARGIN = 0.3  # how much better the BPC fit must be before the page says so
+
+
 # -- actions ------------------------------------------------------------------------
 
 
@@ -308,6 +339,9 @@ def evaluate(job_dir: Path, config: JobConfig, run: str) -> dict:
         raise PipelineError(f"Upload the readings of the print {RUNS.get(run, run)} first.")
     targets = rip["targets"][entry["kind"]]
     white = profile_proof.media_white_for(job_dir, config, st)
+    if not rip.get("black"):
+        rip["black"] = profile_black(job_dir, config)
+    black = tuple(rip["black"])
     with joblock.job_lock(job_dir):
         readings, paper = profile_proof.read_export(job_dir, config, rip_dir(job_dir) / entry["export"])
         loc_by_id = profile_proof.locs_by_id(job_dir, config)
@@ -318,6 +352,7 @@ def evaluate(job_dir: Path, config: JobConfig, run: str) -> dict:
                 continue
             lab = lab_absolute_to_relative(tuple(absolute), tuple(white))
             target = targets[sid]
+            target_bpc = [round(v, 2) for v in lab_with_bpc(tuple(target), black)]
             rows.append({
                 "id": sid,
                 "loc": loc_by_id.get(sid, ""),
@@ -327,6 +362,8 @@ def evaluate(job_dir: Path, config: JobConfig, run: str) -> dict:
                 "target": target,
                 "measured": [round(v, 2) for v in lab],
                 "de": round(delta_e_2000(tuple(target), lab), 2),
+                "target_bpc": target_bpc,
+                "de_bpc": round(delta_e_2000(tuple(target_bpc), lab), 2),
             })
         rows.sort(key=lambda r: csv_import.loc_sort_key(r["loc"]))
         entry["result"] = {"rows": rows, "paper": paper}
@@ -340,11 +377,19 @@ def summarize(rows: list[dict]) -> dict:
             return None
         return {"count": len(values), "average": round(statistics.fmean(values), 2), "maximum": round(max(values), 2)}
 
-    return {
-        "in_gamut": stats([r["de"] for r in rows if not r["out_of_gamut"]]),
+    in_gamut = [r for r in rows if not r["out_of_gamut"]]
+    out = {
+        "in_gamut": stats([r["de"] for r in in_gamut]),
         "out_of_gamut": stats([r["de"] for r in rows if r["out_of_gamut"]]),
         "all": stats([r["de"] for r in rows]),
+        "in_gamut_bpc": stats([r["de_bpc"] for r in in_gamut if "de_bpc" in r]),
     }
+    # Printed with black point compensation: the darks sit where BPC puts them.
+    out["looks_like_bpc"] = bool(
+        out["in_gamut"] and out["in_gamut_bpc"]
+        and out["in_gamut_bpc"]["average"] < out["in_gamut"]["average"] - BPC_MARGIN
+    )
+    return out
 
 
 def status(job_dir: Path, config: JobConfig) -> dict:
@@ -383,4 +428,16 @@ def status(job_dir: Path, config: JobConfig) -> dict:
         "runs": runs,
         "rows": rows,
         "both": "with" in runs and "without" in runs and all(runs[r]["summary"] for r in RUNS),
+        "black": rip.get("black"),
+        # The two prints came out almost the same: the "with" setting most
+        # likely didn't change what the RIP/driver did.
+        "runs_alike": _runs_alike(rows),
     }
+
+
+def _runs_alike(rows: list[dict]) -> float | None:
+    """Average ΔE between the print with and the print without the profile."""
+    pairs = [(r["with"]["measured"], r["without"]["measured"]) for r in rows if "with" in r and "without" in r]
+    if not pairs:
+        return None
+    return round(statistics.fmean(delta_e_2000(tuple(a), tuple(b)) for a, b in pairs), 2)
