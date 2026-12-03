@@ -7,6 +7,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
 from icc_profiler import (
+    artwork,
     check_chart,
     manual_scan,
     profile_proof,
@@ -401,10 +402,19 @@ def job_detail(request: Request, job_name: str):
         "check": bool(check and check.get("export")),
     }
 
+    try:
+        print_files = artwork.outputs(jd, config)
+    except Exception:  # noqa: BLE001 - best-effort list, never break the page
+        print_files = []
+
     return templates.TemplateResponse(
         request,
         "job_detail.html",
         {
+            "print_files": print_files,
+            "print_resolutions": artwork.RESOLUTIONS,
+            "print_default_dpi": artwork.DEFAULT_DPI,
+            "ghostscript": bool(artwork.find_ghostscript()),
             "config": config,
             "job_name": job_name,
             "stage_rows": stage_rows,

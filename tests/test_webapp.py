@@ -302,3 +302,16 @@ def test_rip_proof_needs_the_profile_proof(client):
     )
     assert "error=" in r.headers["location"]
     assert client.get("/jobs/web_rip/proof/rip/file/../../config.json").status_code == 404
+
+
+def test_print_artwork_needs_a_profile_and_a_known_file(client):
+    _create(client, "web_art")
+    assert 'id="print"' in client.get("/jobs/web_art").text
+    r = client.post(
+        "/jobs/web_art/artwork/convert", headers=ORIGIN, follow_redirects=False,
+        files={"file": ("art.png", b"not really", "image/png")},
+    )
+    assert "error=" in r.headers["location"] and "profile" in r.headers["location"]
+    assert client.get("/jobs/web_art/artwork/file/../config.json").status_code == 404
+    r = client.post("/jobs/web_art/artwork/delete/nothing.pdf", headers=ORIGIN, follow_redirects=False)
+    assert "error=" in r.headers["location"]

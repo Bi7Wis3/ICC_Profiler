@@ -120,6 +120,13 @@
         <td><a href="/jobs/{{ job_name }}/spot">open</a></td>
       </tr>
       {% endif %}
+      {% set ns.n = ns.n + 1 %}
+      <tr>
+        <td>{{ ns.n }}</td>
+        <td><a href="#print">Print with the profile</a><br><small>convert artwork to this printer's CMYK, then print it like the chart</small></td>
+        <td>{% if print_files %}<span class="pill pill-done">{{ print_files|length }} file{{ "s" if print_files|length != 1 }}</span>{% else %}<small>—</small>{% endif %}</td>
+        <td><a href="#print">open</a></td>
+      </tr>
     </tbody>
   </table>
   <form method="post" action="/jobs/{{ job_name }}/run" class="form-inline"
@@ -669,6 +676,59 @@
   {% endif %}
 </section>
 {% endif %}
+
+<section class="card" id="print">
+  <h2>Print with the profile</h2>
+  <p>Some printer drivers can't use an ICC profile (the AstroNova OPX driver only takes its own media profiles).
+     Convert the artwork here instead: it becomes a CMYK PDF made for this printer with this profile (relative
+     colorimetric, no black point compensation, exactly like the profile proof). Print that PDF
+     <strong>exactly like the chart</strong>: same program, same driver media profile, quality mode and color
+     settings, no color management.</p>
+  {% if not icc_exists %}
+    <p class="empty">Build the profile first.</p>
+  {% else %}
+  <form method="post" action="/jobs/{{ job_name }}/artwork/convert" enctype="multipart/form-data"
+        onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Converting…';">
+    <label>Artwork (PDF, TIFF, JPEG or PNG)
+      <input type="file" name="file" accept=".pdf,.tif,.tiff,.jpg,.jpeg,.png" required>
+    </label>
+    <label>PDF resolution
+      <select name="dpi">
+        {% for r in print_resolutions %}<option value="{{ r }}" {% if r == print_default_dpi %}selected{% endif %}>{{ r }} dpi</option>{% endfor %}
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="keep_cmyk" value="true"> CMYK in the file is already made for
+      this printer (keep it as it is)</label>
+    <button type="submit">Convert</button>
+  </form>
+  <p><small>Images keep their own resolution and are converted from their embedded profile (sRGB if they have
+     none). A PDF is rendered at the resolution above, every color in it converted: RGB, Lab and ICC colors from
+     their own profile, plain CMYK from standard press CMYK unless you tick the box.
+     {% if not ghostscript %}<br><span class="warning">PDFs need Ghostscript, which isn't installed on this
+     computer: get it from ghostscript.com, or upload images.</span>{% endif %}</small></p>
+  {% if print_files %}
+  <table>
+    <thead><tr><th>File</th><th>From</th><th>Size</th><th>Made</th><th></th></tr></thead>
+    <tbody>
+    {% for f in print_files %}
+      <tr>
+        <td><a href="/jobs/{{ job_name }}/artwork/file/{{ f.name }}">{{ f.name }}</a>
+          {% if f.outdated %}<br><small class="pill pill-pending">made with an earlier profile</small>{% endif %}</td>
+        <td><small>{{ f.source }}<br>{{ f.note }}</small></td>
+        <td><small>{% if f.size_mm %}{{ f.size_mm[0] }} × {{ f.size_mm[1] }} mm{% endif %}{% if f.pages and f.pages > 1 %}, {{ f.pages }} pages{% endif %}{% if f.dpi %}, {{ f.dpi }} dpi{% endif %}<br>{{ f.size_kb }} KB</small></td>
+        <td><small>{{ (f.made or "")|replace("T", " ") }}</small></td>
+        <td>
+          <a href="/jobs/{{ job_name }}/artwork/file/{{ f.name }}"><button type="button">Download</button></a>
+          <form method="post" action="/jobs/{{ job_name }}/artwork/delete/{{ f.name }}" style="display:inline"
+                onsubmit="return confirm('Delete {{ f.name }}?');"><button type="submit">Delete</button></form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% endif %}
+</section>
 {% endblock %}
 {% block scripts %}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.5.141/pdf.min.js"></script>

@@ -343,6 +343,28 @@ once without (the RIP's default), both relative colorimetric, measure both
 and upload each export. The page shows the scores side by side and, per
 color, how much closer the profile gets. Files go to `08_proof/rip/`.
 
+## Print with the profile (convert artwork)
+
+Some printer drivers can't use an ICC profile: the AstroNova OPX driver
+only takes its own `.amp` media profiles and ignores an ICC set in Windows.
+The profile still works when the file is converted before it reaches the
+driver and printed exactly like the chart (same program, same driver
+media profile, quality and color settings): the profile describes that
+whole path. "Print with the profile" on the job page (or
+`python -m icc_profiler print-artwork --job NAME --input FILE [--dpi 600]
+[--keep-cmyk]`) converts a PDF, TIFF, JPEG or PNG to a PDF in the
+printer's own colors, relative colorimetric with no black point
+compensation, like the profile proof:
+
+- images with LittleCMS, from their embedded profile (sRGB without one);
+- PDFs with Ghostscript (needs Ghostscript installed), rendered at the
+  chosen resolution; RGB, Lab and ICC-based colors from their own profile,
+  plain CMYK from Ghostscript's default press CMYK, or kept as it is with
+  "already made for this printer".
+
+The result has plain DeviceCMYK pages with no profile in them, exactly like
+the chart's PDF. Files go to `09_print/`.
+
 ## Spot colors (Pantone and other named colors)
 
 Colorimeter jobs: "Spot colors" on the job page. Colors can be added before

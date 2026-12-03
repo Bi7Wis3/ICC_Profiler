@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from icc_profiler.webapp.routes import (
+    artwork,
     chart,
     check,
     colors,
@@ -68,3 +69,4 @@ app.include_router(results.router)
 app.include_router(check.router)
 app.include_router(spot.router)
 app.include_router(proof.router)
+app.include_router(artwork.router)

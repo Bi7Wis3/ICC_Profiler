@@ -157,6 +157,33 @@ def test_colorimeter_pipeline_with_real_argyll(jobs_root, colorspace):
     summary = rip_proof.evaluate(job_dir, config, "with")
     assert summary["all"]["count"] == count and summary["in_gamut_bpc"]
     assert not summary["looks_like_bpc"]  # read back as the profile expects: no BPC
+    # Print with the profile: artwork converted the way the profile proof is.
+    import io as _io
+
+    from icc_profiler import artwork
+    from icc_profiler.color_convert import srgb_to_lab_d50
+
+    rgb = (0, 160, 220)
+    buf = _io.BytesIO()
+    Image.new("RGB", (60, 40), rgb).save(buf, "PNG", dpi=(300, 300))
+    sources = [("swatch.png", buf.getvalue(), 600)]
+    if artwork.find_ghostscript():
+        import img2pdf
+
+        sources.append(("swatch_pdf.pdf", img2pdf.convert(buf.getvalue()), 300))
+    want = spot_colors._lookup(config, stages.icc_path(job_dir, config), ["-fb", "-ir", "-pl"],
+                               [list(srgb_to_lab_d50(*rgb))], job_dir / "lookup.log")[0]
+    for name, data, dpi in sources:
+        pdf = artwork.convert(job_dir, config, data, name, dpi)
+        with pikepdf.open(pdf) as doc:
+            xobjects = doc.pages[0].Resources.XObject
+            image = xobjects[next(iter(xobjects.keys()))]
+            # Plain device colors like the chart, no profile in the PDF.
+            assert str(image.ColorSpace) == ("/DeviceCMYK" if config.chart.colorspace == "CMYK" else "/DeviceRGB")
+            if config.chart.colorspace == "CMYK":
+                got = pikepdf.PdfImage(image).as_pil_image().getpixel((20, 20))
+                assert all(abs(g - w * 255) <= 4 for g, w in zip(got, want)), (name, got, want)
+    assert len(artwork.outputs(job_dir, config)) == len(sources)
     rs = rip_proof.status(job_dir, config)
     assert rs["ready"] and "with" in rs["runs"] and not rs["both"]
 

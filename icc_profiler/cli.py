@@ -112,6 +112,22 @@ def cmd_check_chart(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_print_artwork(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from icc_profiler import artwork
+
+    source = Path(args.input)
+    try:
+        config = _load_config(args)
+        pdf = artwork.convert(_job_dir(args), config, source.read_bytes(), source.name, args.dpi, args.keep_cmyk)
+    except (PipelineError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"{pdf} -- print it like the chart: same driver settings, no color management")
+    return 0
+
+
 def cmd_check_profile(args: argparse.Namespace) -> int:
     try:
         config = _load_config(args)
@@ -182,6 +198,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--job", required=True)
     p.add_argument("--patches", type=int, default=check_chart.DEFAULT_PATCH_COUNT)
     p.set_defaults(func=cmd_check_chart)
+
+    p = sub.add_parser("print-artwork", help="Convert artwork (PDF/TIFF/JPEG/PNG) to a CMYK PDF with the job's profile")
+    p.add_argument("--job", required=True)
+    p.add_argument("--input", required=True)
+    p.add_argument("--dpi", type=int, default=600, help="PDF rendering resolution")
+    p.add_argument("--keep-cmyk", action="store_true", help="CMYK in the file is already made for this printer")
+    p.set_defaults(func=cmd_print_artwork)
 
     p = sub.add_parser("check-profile", help="Compare the profile with the measured check chart")
     p.add_argument("--job", required=True)
