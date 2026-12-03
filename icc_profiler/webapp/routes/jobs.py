@@ -173,6 +173,7 @@ def _chart_settings(config: JobConfig) -> tuple:
     return (
         c.colorspace, c.patch_count, c.grey_steps, c.page_size, c.reader_type, c.raster_dpi,
         c.min_patch_size_mm, c.ink_limit, tuple(c.extra_targen_args), tuple(c.extra_printtarg_args),
+        c.patch_border_mm, c.strip_multiple, c.center_on_page,
     )
 
 
@@ -209,6 +210,9 @@ def edit_job(
     reader_type: str = Form("SS"),
     raster_dpi: int = Form(300),
     min_patch_size_mm: str = Form(""),
+    patch_border_mm: str = Form(""),
+    strip_multiple: str = Form(""),
+    center_on_page: list[str] = Form([]),
     ink_limit: str = Form(""),
     extra_targen_args: str = Form(""),
     extra_printtarg_args: str = Form(""),
@@ -239,6 +243,13 @@ def edit_job(
         require_idle(job_name)
         config.chart.min_patch_size_mm = _optional_float(min_patch_size_mm, "Minimum patch size")
         config.chart.ink_limit = _optional_float(ink_limit, "Total ink limit")
+        # Blank (or left out of the post) keeps the current value.
+        if patch_border_mm.strip():
+            config.chart.patch_border_mm = _optional_float(patch_border_mm, "White line between patches")
+        if strip_multiple.strip():
+            config.chart.strip_multiple = int(_optional_float(strip_multiple, "Patches per strip"))
+        if center_on_page:  # ["0", "1"] ticked, ["0"] (the hidden field) unticked
+            config.chart.center_on_page = "1" in center_on_page
         config.output.black_ink_limit = _optional_float(black_ink_limit, "Black ink limit")
     except PipelineError as exc:
         return _error(str(exc))

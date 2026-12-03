@@ -5,11 +5,21 @@ chart's own XYZ estimates, so this checks that every command line and
 file format is accepted by the real tools, not profile accuracy.
 Run just these with: pytest -m argyll
 """
+import re
 import shutil
 
 import pytest
 
-from icc_profiler import cgats, check_chart, cht_geometry, csv_import, spot_colors, stages, state
+from icc_profiler import (
+    cgats,
+    chart_layout,
+    check_chart,
+    cht_geometry,
+    csv_import,
+    spot_colors,
+    stages,
+    state,
+)
 from icc_profiler.color_convert import D50_WHITE, xyz_to_lab
 
 from .conftest import make_config
@@ -119,4 +129,43 @@ def test_regenerated_chart_leaves_no_old_pages(jobs_root):
     stages.generate_chart(job_dir, config)
     assert [p.name for p in chart_dir.glob("*.tif")] == ["e2e_pages.tif"]
     assert not list(chart_dir.glob("*_0[0-9].cht"))
-    assert min(cht_geometry.read_patch_size_mm(stages.cht_path(job_dir, config))) == pytest.approx(12, abs=0.01)
+    # The box holds the 12mm colored part plus the white line between patches.
+    box = min(cht_geometry.read_patch_size_mm(stages.cht_path(job_dir, config)))
+    assert box == pytest.approx(12 + config.chart.patch_border_mm, abs=0.01)
+
+
+def test_chart_is_centered_with_round_strips_and_white_lines(jobs_root):
+    """The real chart from the T6 job's settings: 25 patches per strip (not
+    printtarg's 28), the page exactly A3 with the chart in the middle, and a
+    white line between neighbouring patches."""
+    from PIL import Image
+
+    config = make_config("e2e_layout", colorspace="CMYK")
+    config.chart.patch_count = 250
+    config.chart.page_size = "A3"
+    config.chart.min_patch_size_mm = 14
+    config.chart.raster_dpi = 50
+    job_dir = stages.init_job(jobs_root, config)
+    stages.generate_chart(job_dir, config)
+    base = stages.chart_basename(job_dir, config)
+    layout = chart_layout.read_layout(base)
+    assert layout.steps == 25 and layout[1] == 1
+
+    with Image.open(base.with_suffix(".tif")) as im:
+        assert im.size == (round(297 / 25.4 * 50), round(420 / 25.4 * 50))
+        img = im.convert("L")
+    bbox = Image.eval(img, lambda v: 255 - v).point(lambda v: 255 if v > 8 else 0).getbbox()
+    left, top, right, bottom = bbox[0], bbox[1], img.width - bbox[2], img.height - bbox[3]
+    assert abs(left - right) <= 6 and abs(top - bottom) <= 6  # centered, within 3 mm (printtarg's labels)
+    assert left > 20  # and no longer stuck in the corner
+
+    # Between two neighbouring patches of one strip there's paper white:
+    # map the .cht (printtarg's own, smaller page) onto the centered sheet.
+    paper = re.search(r'PAPER_SIZE "([0-9.]+)x([0-9.]+)"', base.with_suffix(".ti2").read_text())
+    pw, ph = (round(float(v) / 25.4 * 50) for v in paper.groups())
+    ox, oy = (img.width - pw) // 2, (img.height - ph) // 2
+    first, second = sorted(chart_layout.sample_boxes(stages.cht_path(job_dir, config)), key=lambda b: (b[0], b[1]))[:2]
+    assert first[0] == second[0]  # same strip, one under the other
+    seam_y = oy + round(second[1] / 25.4 * 50)
+    mid_x = ox + round((first[0] + first[2] / 2) / 25.4 * 50)
+    assert img.getpixel((mid_x, seam_y)) > 250

@@ -49,6 +49,18 @@ class ChartConfig:
     # uniformly, and a chart whose natural patches happened to be square
     # produced exactly the requested size after scaling).
     min_patch_size_mm: float | None = None
+    # White line in mm between neighbouring patches, painted inside each
+    # patch box (half on each side), so patches never touch. With
+    # min_patch_size_mm the boxes grow by this much, so the colored part
+    # keeps the minimum size. 0 = patches touch, as printtarg draws them.
+    patch_border_mm: float = 1.0
+    # Patches per strip are rounded down to a multiple of this (25 instead
+    # of 28), which makes counting along a strip easy. 0 or 1 = as many as
+    # fit on the page. See chart_layout.fit_page.
+    strip_multiple: int = 5
+    # Put the chart in the middle of the sheet instead of printtarg's
+    # top-left corner; the printable page is then exactly the paper size.
+    center_on_page: bool = True
     # Total ink limit in percent (CMYK only), e.g. 300. Passed to targen -l
     # so the chart never asks for more ink than the paper can take, and to
     # colprof -l so the profile respects the same limit. None = no limit.
@@ -208,6 +220,10 @@ class JobConfig:
             problems.append(f"measurement.scanner.profile_quality must be one of {VALID_QUALITIES}")
         if self.chart.ink_limit is not None and not (0 < self.chart.ink_limit <= 400):
             problems.append("chart.ink_limit must be between 0 and 400 (percent total ink)")
+        if not (0 <= (self.chart.patch_border_mm or 0) <= 5):
+            problems.append("chart.patch_border_mm must be between 0 and 5 mm")
+        if self.chart.strip_multiple < 0:
+            problems.append("chart.strip_multiple must be 0 (off) or more")
         if self.output.black_ink_limit is not None and not (0 < self.output.black_ink_limit <= 100):
             problems.append("output.black_ink_limit must be between 0 and 100 (percent)")
         lab_ref = self.measurement.colorimeter_csv.lab_reference

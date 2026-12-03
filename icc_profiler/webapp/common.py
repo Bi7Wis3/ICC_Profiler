@@ -1,7 +1,6 @@
 """Shared helpers for the web UI routes: paths, templates, job listing."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from urllib.parse import quote
 
@@ -13,13 +12,13 @@ from icc_profiler import state
 from icc_profiler.config import JobConfig
 from icc_profiler.errors import PipelineError
 from icc_profiler.names import ensure_within, is_safe_name
+from icc_profiler.paths import default_jobs_root
 from icc_profiler.webapp import tasks
 from icc_profiler.webapp.branding import load_branding
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-# ICC_PROFILER_JOBS_ROOT lets tests (or a second setup) point the UI at
-# another jobs folder; shared/it8_references lives next to it.
-JOBS_ROOT = Path(os.environ.get("ICC_PROFILER_JOBS_ROOT") or PROJECT_ROOT / "jobs").resolve()
+# The portable build's jobs folder when there is one, so both versions show
+# the same jobs (see paths.py); shared/it8_references lives next to it.
+JOBS_ROOT = default_jobs_root()
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))

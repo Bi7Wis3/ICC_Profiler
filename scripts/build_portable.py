@@ -7,10 +7,17 @@ job started on Windows can be finished on Linux and the other way round.
     python scripts/build_portable.py                    # both platforms -> dist/ICC_Profiler_Portable_<ver>.zip
     python scripts/build_portable.py --only windows     # one platform
     python scripts/build_portable.py --no-zip           # folder only
+    python scripts/build_portable.py --app-only         # just refresh the app code and launchers
 
 Copy dist/ICC_Profiler_Portable/ (or the unzipped zip) to the USB drive.
-Rebuilding keeps the jobs/ and shared/ folders in dist; the zip leaves
-their contents out.
+
+The source checkout uses the jobs/ folder in dist/ICC_Profiler_Portable as
+its own (see icc_profiler/paths.py), so every job made with
+start_profiler.bat is in the portable folder too. Jobs in the source's own
+jobs/ folder are copied over when missing there (never overwritten).
+Rebuilding only replaces what the build itself makes: jobs/, shared/ and
+any other file you keep in the folder stay. The zip holds only the program,
+with empty jobs/ and shared/ folders.
 
 The bundle can be built on Linux/WSL or Windows: the dependency wheels are
 fetched for the target platform. On Linux the build also copies the X11
@@ -75,6 +82,14 @@ CACHE = ROOT / "build" / "cache"
 DIST = ROOT / "dist"
 BUNDLE_NAME = "ICC_Profiler_Portable"
 USER_DATA = {"jobs", "shared"}  # kept on rebuild, left out of the zip
+# Everything the build writes at the top of the bundle. Only these are
+# replaced on a rebuild; anything else there (exported charts, profiles,
+# measurement files) is the user's and stays.
+BUILD_OUTPUTS = {
+    "app", "configs", "runtime", "README.md", "README.txt",
+    "Start_Windows.bat", "Start_Linux.sh", "icc_profiler.bat", "icc_profiler.sh",
+}
+PORT = 8008
 PY_MM = ".".join(PYTHON_VERSION.split(".")[:2])  # "3.14"
 
 
@@ -265,14 +280,14 @@ set "ICC_PY=%ICC_HOME%runtime\windows\python\python.exe"
 
 START_WINDOWS = r"""@echo off
 rem ICC Profiler (portable). Double-click to start; the browser opens on
-rem http://localhost:8000. Close this window to stop.
+rem http://localhost:{PORT}. Close this window to stop.
 rem Extra arguments are passed to uvicorn, e.g. Start_Windows.bat --port 8080
 setlocal
 cd /d "%~dp0"
 """ + WIN_ENV + r"""
-if "%~1"=="" start "" /min cmd /c "timeout /t 3 /nobreak >nul & start http://localhost:8000"
-echo Starting ICC Profiler on http://localhost:8000 - close this window to stop.
-"%ICC_PY%" -m uvicorn icc_profiler.webapp.app:app %*
+if "%~1"=="" start "" /min cmd /c "timeout /t 3 /nobreak >nul & start http://localhost:{PORT}"
+echo Starting ICC Profiler on http://localhost:{PORT} - close this window to stop.
+"%ICC_PY%" -m uvicorn icc_profiler.webapp.app:app --port {PORT} %*
 if errorlevel 1 pause
 endlocal
 """
@@ -344,16 +359,16 @@ ICC_PY="$ICC_RT/python/bin/python3"
 
 START_LINUX = r"""#!/usr/bin/env bash
 # ICC Profiler (portable). Start with:  bash Start_Linux.sh
-# The browser opens on http://localhost:8000; press Ctrl+C to stop.
+# The browser opens on http://localhost:{PORT}; press Ctrl+C to stop.
 # Extra arguments are passed to uvicorn, e.g. bash Start_Linux.sh --port 8080
 set -eu
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/runtime/linux/env.sh"
 cd "$ICC_HOME"
 if [ $# -eq 0 ] && command -v xdg-open >/dev/null 2>&1; then
-    (sleep 3; xdg-open http://localhost:8000 >/dev/null 2>&1 || true) &
+    (sleep 3; xdg-open http://localhost:{PORT} >/dev/null 2>&1 || true) &
 fi
-echo "Starting ICC Profiler on http://localhost:8000 (Ctrl+C to stop)"
-exec "$ICC_PY" -m uvicorn icc_profiler.webapp.app:app "$@"
+echo "Starting ICC Profiler on http://localhost:{PORT} (Ctrl+C to stop)"
+exec "$ICC_PY" -m uvicorn icc_profiler.webapp.app:app --port {PORT} "$@"
 """
 
 CLI_LINUX = r"""#!/usr/bin/env bash
@@ -372,7 +387,7 @@ anywhere else) and start it:
   Windows:  double-click Start_Windows.bat
   Linux:    open a terminal in this folder and run:  bash Start_Linux.sh
 
-Your browser opens on http://localhost:8000. To stop, close the black
+Your browser opens on http://localhost:{PORT}. To stop, close the black
 window (Windows) or press Ctrl+C in the terminal (Linux).
 
 Both systems use the same jobs\\ folder, so you can start a job on one PC
@@ -411,7 +426,7 @@ see the LICENSE file in runtime\\<system>\\python.
 
 
 def write_text(path: Path, text: str, crlf: bool, executable: bool = False) -> None:
-    text = text.replace("\r\n", "\n")
+    text = text.replace("\r\n", "\n").replace("{PORT}", str(PORT))
     path.write_bytes((text.replace("\n", "\r\n") if crlf else text).encode("ascii"))
     if executable:
         path.chmod(0o755)
@@ -422,7 +437,10 @@ def make_zip(bundle: Path, zip_path: Path) -> None:
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for path in sorted(bundle.rglob("*")):
             rel = path.relative_to(bundle)
-            # The zip is for handing out: empty jobs/ and shared/ folders only.
+            # The zip is for handing out: the program, and empty jobs/ and
+            # shared/ folders. The user's own files in the folder stay out.
+            if rel.parts[0] not in BUILD_OUTPUTS | USER_DATA:
+                continue
             if rel.parts[0] in USER_DATA and len(rel.parts) > 1 and rel != Path("shared/it8_references"):
                 continue
             arc = (Path(bundle.name) / rel).as_posix()
@@ -449,45 +467,99 @@ def ensure_not_running(bundle: Path) -> None:
     probe.rename(runtime)
 
 
+def copy_source_jobs(bundle: Path) -> None:
+    """Jobs made in the source's own jobs/ folder (before the portable folder
+    existed) go into the portable one, which the source uses from now on.
+    A job the portable folder already has is left alone on both sides."""
+    for kind in ("jobs", "shared/it8_references"):
+        src, dst = ROOT / kind, bundle / kind
+        if not src.is_dir():
+            continue
+        dst.mkdir(parents=True, exist_ok=True)
+        for item in sorted(src.iterdir()):
+            target = dst / item.name
+            if item.name.startswith(".") or target.exists():
+                if item.is_dir() and target.exists() and kind == "jobs":
+                    print(f"  {kind}/{item.name}: already in the portable folder, kept that one")
+                continue
+            print(f"  copying {kind}/{item.name} into the portable folder")
+            if item.is_dir():
+                shutil.copytree(item, target)
+            else:
+                shutil.copy2(item, target)
+
+
+def copy_app(bundle: Path) -> None:
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    for name in ("app", "configs"):
+        if (bundle / name).exists():
+            shutil.rmtree(bundle / name)
+    shutil.copytree(ROOT / "icc_profiler", bundle / "app" / "icc_profiler", ignore=ignore)
+    shutil.copytree(ROOT / "configs", bundle / "configs", ignore=ignore)
+    shutil.copy2(ROOT / "README.md", bundle / "README.md")
+    write_text(
+        bundle / "README.txt",
+        README_TXT.format(python=PYTHON_VERSION, argyll=ARGYLL_VERSION, PORT=PORT),
+        crlf=True,
+    )
+
+
+def write_launchers(bundle: Path, platform_name: str) -> None:
+    if platform_name == "windows":
+        write_text(bundle / "Start_Windows.bat", START_WINDOWS, crlf=True)
+        write_text(bundle / "icc_profiler.bat", CLI_WINDOWS, crlf=True)
+    else:
+        write_text(bundle / "runtime" / "linux" / "env.sh", LINUX_ENV, crlf=False)
+        write_text(bundle / "Start_Linux.sh", START_LINUX, crlf=False, executable=True)
+        write_text(bundle / "icc_profiler.sh", CLI_LINUX, crlf=False, executable=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--only", choices=["windows", "linux"], help="Build for one platform only")
     parser.add_argument("--no-zip", action="store_true", help="Leave the folder, skip making the zip")
+    parser.add_argument(
+        "--app-only", action="store_true",
+        help="Only refresh the app code, configs, READMEs and launchers of an existing build "
+             "(keeps the bundled Python and ArgyllCMS, makes no zip)",
+    )
     args = parser.parse_args()
     platforms = [args.only] if args.only else ["windows", "linux"]
 
     bundle = DIST / BUNDLE_NAME
-    # Rebuild everything except the user data: jobs/ and shared/ survive, so
-    # rebuilding never wipes work done in the dist folder.
     bundle.mkdir(parents=True, exist_ok=True)
-    ensure_not_running(bundle)
-    for item in bundle.iterdir():
-        if item.name in USER_DATA:
-            continue
-        if item.is_dir():
-            shutil.rmtree(item)
-        else:
-            item.unlink()
-
-    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
-    shutil.copytree(ROOT / "icc_profiler", bundle / "app" / "icc_profiler", ignore=ignore)
-    shutil.copytree(ROOT / "configs", bundle / "configs", ignore=ignore)
-    shutil.copy2(ROOT / "README.md", bundle / "README.md")
     (bundle / "jobs").mkdir(exist_ok=True)
     (bundle / "shared" / "it8_references").mkdir(parents=True, exist_ok=True)
-    write_text(bundle / "README.txt", README_TXT.format(python=PYTHON_VERSION, argyll=ARGYLL_VERSION), crlf=True)
+    copy_source_jobs(bundle)
 
-    if "windows" in platforms:
-        print("Windows runtime")
-        build_windows(bundle / "runtime" / "windows")
-        write_text(bundle / "Start_Windows.bat", START_WINDOWS, crlf=True)
-        write_text(bundle / "icc_profiler.bat", CLI_WINDOWS, crlf=True)
-    if "linux" in platforms:
-        print("Linux runtime")
-        build_linux(bundle / "runtime" / "linux")
-        write_text(bundle / "runtime" / "linux" / "env.sh", LINUX_ENV, crlf=False)
-        write_text(bundle / "Start_Linux.sh", START_LINUX, crlf=False, executable=True)
-        write_text(bundle / "icc_profiler.sh", CLI_LINUX, crlf=False, executable=True)
+    if args.app_only:
+        built = [p for p in ("windows", "linux") if (bundle / "runtime" / p).is_dir()]
+        if not built:
+            sys.exit(f"error: {bundle} has no runtime yet; run a full build first.")
+        copy_app(bundle)
+        for p in built:
+            write_launchers(bundle, p)
+        print(f"Refreshed the app in {bundle}")
+        return 0
+
+    # Rebuild only what the build makes: jobs/, shared/ and any other file
+    # kept in the folder (exported charts, profiles, measurements) survive.
+    ensure_not_running(bundle)
+    for name in BUILD_OUTPUTS:
+        item = bundle / name
+        if item.is_dir():
+            shutil.rmtree(item)
+        elif item.exists():
+            item.unlink()
+
+    copy_app(bundle)
+    for p in platforms:
+        print(f"{p.capitalize()} runtime")
+        if p == "windows":
+            build_windows(bundle / "runtime" / "windows")
+        else:
+            build_linux(bundle / "runtime" / "linux")
+        write_launchers(bundle, p)
     print(f"Folder: {bundle}")
 
     if not args.no_zip:

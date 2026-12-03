@@ -110,7 +110,8 @@ terminal with the same extra arguments). The first run creates a separate
 `.venv-win` venv and installs the requirements, so it never clashes with the
 WSL `.venv`.
 
-Open `http://localhost:8000`. Create a job, pick a measurement method, add
+Open `http://localhost:8008` (the start scripts use port 8008; plain
+`uvicorn` without `--port` uses 8000). Create a job, pick a measurement method, add
 any custom target colors, generate the chart, print it, upload your
 scan(s)/CSV export, run the remaining stages, and view the results.
 
@@ -132,6 +133,7 @@ USB stick, build the portable version:
 ```
 python scripts/build_portable.py                  # Windows + Linux
 python scripts/build_portable.py --only windows   # or one platform
+python scripts/build_portable.py --app-only       # refresh just the app code after a change
 ```
 
 This writes `dist/ICC_Profiler_Portable/` and a zip of it (about 180 MB for
@@ -139,6 +141,19 @@ both platforms). Copy the folder to the USB drive. It holds a private Python
 3.14 and ArgyllCMS 3.5.0 for each platform, the app, and **one shared
 `jobs` folder**, so a job started on Windows can be finished on Linux and
 the other way round.
+
+**The source and the portable version share their jobs.** Once
+`dist/ICC_Profiler_Portable/` exists, `start_profiler.bat` /
+`start_profiler.sh` (and the CLI) keep their jobs in its `jobs` folder (and
+IT8 files in its `shared` folder) instead of the project's own `jobs/`. A
+job made either way is in the portable folder, so copying that whole folder
+to the stick takes every job along. The first build copies the jobs that
+were in the project's `jobs/` into it; a job already in the portable folder
+is never overwritten. Rebuilding replaces only the program files and
+launchers: `jobs`, `shared` and any other files you keep in the folder
+(exported PDFs, profiles, measurement files) stay. After changing the code,
+`--app-only` updates the portable copy in seconds; the zip holds only the
+program, with empty `jobs` and `shared` folders.
 
 - **Windows:** double-click `Start_Windows.bat`.
 - **Linux (x86_64, glibc 2.28+):** `bash Start_Linux.sh` in a terminal.
@@ -160,6 +175,27 @@ ArgyllCMS, change the constants at the top of the script.
 
 ArgyllCMS is AGPL v3; the bundle includes its `License.txt` and a pointer to
 its source code at argyllcms.com.
+
+## Chart layout
+
+printtarg packs the patches into the top-left corner of the page, lets a
+strip run as far down as it fits (e.g. 28 patches) and draws the patches
+touching. The profiler re-lays every chart (main chart, check chart, spot
+proof) so that:
+
+- each strip holds a **multiple of 5** patches (25 instead of 28), which
+  makes counting along a strip easy (`chart.strip_multiple`, 0 = off);
+- there's a **1 mm white line** between neighbouring patches
+  (`chart.patch_border_mm`). It's painted inside each patch box, and with a
+  minimum patch size the boxes grow by the same amount, so the colored part
+  still has the minimum size;
+- the chart sits in the **middle of the sheet**: the printable TIFF/PDF is
+  exactly the paper size (`chart.center_on_page`). Print it at 100 % (no
+  "fit to page").
+
+All three are under Edit settings. scanin still reads these charts: it finds
+the chart anywhere on a scan and samples only the middle of each patch.
+Changing any of them means regenerating and reprinting the chart.
 
 ## Keeping results consistent
 

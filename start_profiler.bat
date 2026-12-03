@@ -4,6 +4,8 @@ rem Uses its own venv (.venv-win) so it doesn't clash with the WSL/Linux .venv.
 rem The venv is created and the requirements installed on first run.
 rem Any extra arguments are passed straight through to uvicorn,
 rem e.g. start_profiler.bat --port 8080
+rem Jobs are kept in dist\ICC_Profiler_Portable\jobs once the portable
+rem version is built, so both versions show the same jobs (see paths.py).
 setlocal
 cd /d "%~dp0"
 
@@ -34,7 +36,7 @@ if errorlevel 1 (
 )
 
 :run
-echo Starting ICC Profiler on http://localhost:8000 (Ctrl+C to stop)
-"%VENV%\Scripts\python.exe" -m uvicorn icc_profiler.webapp.app:app --reload %*
+echo Starting ICC Profiler on http://localhost:8008 (Ctrl+C to stop)
+"%VENV%\Scripts\python.exe" -m uvicorn icc_profiler.webapp.app:app --reload --reload-dir icc_profiler --port 8008 %*
 if errorlevel 1 pause
 endlocal

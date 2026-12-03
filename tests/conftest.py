@@ -45,7 +45,8 @@ class FakeArgyll:
             shutil.copyfile(self.ti1_source, argv[-1] + ".ti1")
         elif tool == "printtarg":
             self.generation += 1
-            base = argv[-1]
+            # printtarg gets a bare name and runs in the chart's folder.
+            base = str(Path(cwd or ".") / argv[-1])
             # Each run gets a distinct .ti2, as real printtarg does (its
             # CREATED line holds the time).
             text = self.ti2_source.read_text().replace(

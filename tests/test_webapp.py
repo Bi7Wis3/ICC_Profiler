@@ -77,6 +77,21 @@ def test_log_and_preview_names_are_checked(client):
     assert client.get("/jobs/web_paths/chart/preview/config.json").status_code == 404
 
 
+def test_edit_sets_the_chart_layout(client):
+    _create(client, "web_layout")
+    jd = JOBS_ROOT / "web_layout"
+    form = {"colorspace": "CMYK", "patch_border_mm": "0.5", "strip_multiple": "10", "center_on_page": ["0"]}
+    client.post("/jobs/web_layout/edit", data=form, headers=ORIGIN)
+    chart = json.loads((jd / "config.json").read_text())["chart"]
+    assert (chart["patch_border_mm"], chart["strip_multiple"], chart["center_on_page"]) == (0.5, 10, False)
+    # A post without the layout fields keeps them.
+    client.post("/jobs/web_layout/edit", data={"colorspace": "CMYK"}, headers=ORIGIN)
+    chart = json.loads((jd / "config.json").read_text())["chart"]
+    assert (chart["patch_border_mm"], chart["strip_multiple"], chart["center_on_page"]) == (0.5, 10, False)
+    client.post("/jobs/web_layout/edit", data={"colorspace": "CMYK", "center_on_page": ["0", "1"]}, headers=ORIGIN)
+    assert json.loads((jd / "config.json").read_text())["chart"]["center_on_page"] is True
+
+
 def test_stage_runs_in_background_and_refuses_double_start(client, monkeypatch):
     _create(client, "web_bg")
     status = _run_stage(client, "web_bg", "generate-chart")

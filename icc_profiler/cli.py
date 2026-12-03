@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -11,10 +10,10 @@ from icc_profiler import argyll_tools, check_chart, stages, state, target_colors
 from icc_profiler.config import JobConfig
 from icc_profiler.errors import PipelineError
 from icc_profiler.names import safe_name
+from icc_profiler.paths import default_jobs_root
 
-# Same override as the web UI, so the portable bundle finds its jobs folder
-# whatever directory the CLI is started from.
-DEFAULT_JOBS_ROOT = Path(os.environ.get("ICC_PROFILER_JOBS_ROOT") or "jobs")
+# The web UI's jobs folder, whatever directory the CLI is started from.
+DEFAULT_JOBS_ROOT = default_jobs_root()
 
 
 def _job_dir(args: argparse.Namespace) -> Path:

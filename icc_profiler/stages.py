@@ -22,7 +22,16 @@ import json
 import shutil
 from pathlib import Path
 
-from icc_profiler import argyll_tools, cgats, cht_geometry, csv_import, joblock, state, target_colors
+from icc_profiler import (
+    argyll_tools,
+    cgats,
+    chart_layout,
+    cht_geometry,
+    csv_import,
+    joblock,
+    state,
+    target_colors,
+)
 from icc_profiler.config import LAB_REFERENCES, JobConfig
 from icc_profiler.errors import PipelineError
 
@@ -271,21 +280,33 @@ def targen_ink_args(config: JobConfig) -> list[str]:
 
 def print_chart(config: JobConfig, basename: Path, log: Path, extra: list[str] = ()) -> None:
     """printtarg <basename>.ti1 -> .ti2, .cht and the printable TIFF page(s),
-    scaled up to config.chart.min_patch_size_mm if set. Shared by the main
-    chart and the check chart (check_chart.py)."""
+    scaled up to config.chart.min_patch_size_mm if set, then laid out on the
+    sheet by chart_layout: a multiple of chart.strip_multiple patches per
+    strip, a white line of chart.patch_border_mm between patches, centered
+    on the paper. Shared by the main chart, the check chart (check_chart.py)
+    and the spot proof (spot_colors.py)."""
+    chart = config.chart
+    border = max(0.0, chart.patch_border_mm or 0.0)
+    user_args = [*chart.extra_printtarg_args, *extra]
+    # Keep printtarg's page margin in the TIFF (-M rather than its default
+    # -m): the row numbers next to the first strip reach into it and were
+    # cut off at the image edge.
+    margin_args = [] if any(a[:2] in ("-m", "-M") for a in user_args) else [f"-M{chart_layout.DEFAULT_MARGIN_MM:g}"]
 
-    def _printtarg_argv(scale_args: list[str]) -> list[str]:
+    def _printtarg_argv(page: str, base: Path, dpi: int, scale_args: list[str]) -> list[str]:
         return [
             _bin("printtarg", config),
             "-v",
-            f"-i{config.chart.reader_type}",
+            f"-i{chart.reader_type}",
             "-s",  # generate the .cht chart-recognition file (confirmed required -- omitting it produces no .cht)
-            f"-t{config.chart.raster_dpi}",  # 8-bit TIFF output (confirmed required -- default output is PostScript, not a raster image)
-            f"-p{config.chart.page_size}",
-            *config.chart.extra_printtarg_args,
-            *extra,
+            f"-t{dpi}",  # 8-bit TIFF output (confirmed required -- default output is PostScript, not a raster image)
+            f"-p{page}",
+            *margin_args,
+            *user_args,
             *scale_args,
-            str(basename),
+            # Just the name, run in its own folder: printtarg prints this
+            # along the chart's edge, and a whole path ran off the page.
+            base.name,
         ]
 
     def _clear_pages() -> None:
@@ -307,24 +328,50 @@ def print_chart(config: JobConfig, basename: Path, log: Path, extra: list[str] =
         return cht
 
     ti2 = basename.with_suffix(".ti2")
-    _clear_pages()
-    argyll_tools.run(_printtarg_argv([]), log_file=log, cwd=basename.parent)
-    _require_file(ti2, "printtarg output (.ti2)")
-    cht = _first_cht()
+    page = chart.page_size
+    scale_args: list[str] = []
 
-    if config.chart.min_patch_size_mm:
+    def _run() -> Path:
+        _clear_pages()
+        argyll_tools.run(_printtarg_argv(page, basename, chart.raster_dpi, scale_args), log_file=log, cwd=basename.parent)
+        _require_file(ti2, "printtarg output (.ti2)")
+        return _first_cht()
+
+    cht = _run()
+
+    if chart.min_patch_size_mm:
         # Confirmed empirically: printtarg's -a scales patch size uniformly
         # relative to its natural layout for this patch count/page size;
         # re-running with the computed scale reliably hits the target size
         # (e.g. natural 7.0x7.0mm patches -> -a1.42857 -> 9.99999x9.99999mm).
+        # The white line between patches is painted inside the boxes, so the
+        # boxes grow by its width to keep the colored part at the minimum.
         width_mm, height_mm = cht_geometry.read_patch_size_mm(cht)
         smallest = min(width_mm, height_mm)
-        if smallest < config.chart.min_patch_size_mm:
-            scale = config.chart.min_patch_size_mm / smallest
-            _clear_pages()
-            argyll_tools.run(_printtarg_argv([f"-a{scale:.6f}"]), log_file=log, cwd=basename.parent)
-            _require_file(ti2, "printtarg output (.ti2)")
-            _first_cht()
+        wanted = chart.min_patch_size_mm + border
+        if smallest < wanted:
+            scale_args = [f"-a{wanted / smallest:.6f}"]
+            cht = _run()
+
+    sheet = chart_layout.page_size_mm(chart.page_size)
+    current = chart_layout.read_layout(basename)
+    own_page = any(a.startswith("-p") for a in user_args)
+    if sheet is None or current is None or current[1] == 0 or own_page:
+        return  # no TIFF to lay out (or the page size is the user's own business)
+
+    probe, cleanup = chart_layout.make_probe(
+        basename, lambda pg, base, dpi: _printtarg_argv(pg, base, dpi, scale_args), argyll_tools.run
+    )
+    try:
+        fitted = chart_layout.fit_page(sheet, current, chart.strip_multiple, probe)
+    finally:
+        cleanup()
+    if fitted is not None and fitted != sheet:
+        page = f"{fitted[0]:g}x{fitted[1]:g}"
+        _run()
+
+    margin, margin_in_tiff = chart_layout.margin_mm([*margin_args, *user_args])
+    chart_layout.finish_pages(basename, sheet, margin, margin_in_tiff, border, chart.center_on_page)
 
 
 # -- stage 2a: build-scanner-profile (scanner method only) --------------------

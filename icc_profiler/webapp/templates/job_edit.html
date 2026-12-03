@@ -53,6 +53,21 @@
     </label>
     <small>Scales patches up (never down) to at least this size on each side — e.g. to clear a
        colorimeter's measurement aperture. Takes effect on the next "generate-chart" run.</small>
+    <div class="form-row">
+      <label>White line between patches (mm)
+        <input type="number" step="0.1" min="0" max="5" name="patch_border_mm" value="{{ config.chart.patch_border_mm }}">
+      </label>
+      <label>Patches per strip: a multiple of
+        <input type="number" step="1" min="0" name="strip_multiple" value="{{ config.chart.strip_multiple }}">
+      </label>
+    </div>
+    <input type="hidden" name="center_on_page" value="0">
+    <label><input type="checkbox" name="center_on_page" value="1" {% if config.chart.center_on_page %}checked{% endif %}>
+      Center the chart on the sheet</label>
+    <small>The white line keeps neighbouring patches apart; the minimum patch size above is the
+       colored part, inside the line. Patches per strip are rounded down to a multiple of the
+       number given (e.g. 25 instead of 28) for easy counting; 0 = as many as fit. Changing any
+       of these means regenerating and reprinting the chart.</small>
     <label>Total ink limit, % (CMYK only)
       <input type="number" step="1" min="1" max="400" name="ink_limit" value="{{ config.chart.ink_limit if config.chart.ink_limit is not none else '' }}" placeholder="e.g. 300 — leave blank for no limit">
     </label>

@@ -2,6 +2,8 @@
 # Starts the ICC Profiler web UI using the project's .venv.
 # Any extra arguments are passed straight through to uvicorn,
 # e.g. ./start_profiler.sh --port 8080
+# Jobs are kept in dist/ICC_Profiler_Portable/jobs once the portable
+# version is built, so both versions show the same jobs (see paths.py).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,5 +15,5 @@ if [ ! -x ".venv/bin/uvicorn" ]; then
     exit 1
 fi
 
-echo "Starting ICC Profiler on http://localhost:8000 (Ctrl+C to stop)"
-exec .venv/bin/uvicorn icc_profiler.webapp.app:app --reload "$@"
+echo "Starting ICC Profiler on http://localhost:8008 (Ctrl+C to stop)"
+exec .venv/bin/uvicorn icc_profiler.webapp.app:app --reload --reload-dir icc_profiler --port 8008 "$@"
