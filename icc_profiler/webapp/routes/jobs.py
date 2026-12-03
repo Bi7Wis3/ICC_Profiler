@@ -6,7 +6,16 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
-from icc_profiler import check_chart, manual_scan, profile_proof, spot_colors, stages, state, target_colors
+from icc_profiler import (
+    check_chart,
+    manual_scan,
+    profile_proof,
+    rip_proof,
+    spot_colors,
+    stages,
+    state,
+    target_colors,
+)
 from icc_profiler.config import (
     LAB_REFERENCES,
     ChartConfig,
@@ -375,6 +384,7 @@ def job_detail(request: Request, job_name: str):
             check = None
         try:
             proof = profile_proof.status(jd, config)
+            proof["rip"] = rip_proof.status(jd, config)
         except Exception:  # noqa: BLE001 - best-effort summary, never break the page
             proof = None
     try:

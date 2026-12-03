@@ -79,6 +79,27 @@ def lab_relative_to_absolute(lab: tuple[float, float, float], media_white_lab: t
     return xyz_to_lab(*adapt_xyz(xyz, D50_WHITE, white), white=D50_WHITE)
 
 
+def _linear(c: float) -> float:
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def srgb_to_lab_d50(r: int, g: int, b: int) -> tuple[float, float, float]:
+    """An 8-bit sRGB value as L*a*b* D50, the way an ICC color managed
+    application sees it (sRGB -> XYZ D65, Bradford to D50)."""
+    lr, lg, lb = (_linear(v / 255) for v in (r, g, b))
+    xyz = (
+        100 * (0.4124 * lr + 0.3576 * lg + 0.1805 * lb),
+        100 * (0.2126 * lr + 0.7152 * lg + 0.0722 * lb),
+        100 * (0.0193 * lr + 0.1192 * lg + 0.9505 * lb),
+    )
+    return xyz_to_lab(*adapt_xyz(xyz, D65_WHITE, D50_WHITE), white=D50_WHITE)
+
+
+def lab_d50_to_srgb(L: float, a: float, b: float) -> tuple[int, int, int]:
+    """L*a*b* D50 -> 8-bit sRGB; colors outside sRGB are clipped."""
+    return xyz_to_srgb(*adapt_xyz(lab_to_xyz(L, a, b, D50_WHITE), D50_WHITE, D65_WHITE))
+
+
 def lab_d65_to_d50(L: float, a: float, b: float) -> tuple[float, float, float]:
     """Lab measured relative to D65 -> Lab relative to D50 (same observer)."""
     xyz_d65 = lab_to_xyz(L, a, b, D65_WHITE)

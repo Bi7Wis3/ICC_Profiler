@@ -9,6 +9,7 @@ import re
 import shutil
 
 import pytest
+from PIL import Image
 
 from icc_profiler import (
     cgats,
@@ -17,11 +18,12 @@ from icc_profiler import (
     cht_geometry,
     csv_import,
     profile_proof,
+    rip_proof,
     spot_colors,
     stages,
     state,
 )
-from icc_profiler.color_convert import D50_WHITE, lab_relative_to_absolute, xyz_to_lab
+from icc_profiler.color_convert import D50_WHITE, lab_d50_to_srgb, lab_relative_to_absolute, xyz_to_lab
 
 from .conftest import make_config
 
@@ -126,6 +128,29 @@ def test_colorimeter_pipeline_with_real_argyll(jobs_root, colorspace):
     assert summary["printer"]["average"] < 0.1  # read back exactly as expected
     assert summary["in_gamut"] or summary["out_of_gamut"]
     assert all(r["loc"][0] in "LMNO" for r in profile_proof.status(job_dir, config)["result"]["rows"])
+
+    # Lab/sRGB proof: the same chart with the colors themselves in it. Each
+    # patch must hold its own color, found on the real printtarg page.
+    assert rip_proof.make(job_dir, config) == count
+    st = profile_proof._load(job_dir)
+    loc_to_id = {loc: sid for sid, loc in profile_proof.locs_by_id(job_dir, config).items()}
+    page = profile_proof.chart_tiffs(job_dir)[0]
+    with Image.open(page) as im:
+        rects = rip_proof.find_patches(im.copy(), page.with_suffix(".cht"))
+    with Image.open(rip_proof.files(job_dir, "lab")[0]) as lab_img, Image.open(rip_proof.files(job_dir, "srgb")[0]) as rgb_img:
+        assert lab_img.mode == "LAB" and rgb_img.info.get("icc_profile")
+        for loc, (x0, y0, x1, y1) in rects.items():
+            sid = loc_to_id[loc]
+            if sid not in st["patches"]:
+                continue
+            centre = ((x0 + x1) // 2, (y0 + y1) // 2)
+            assert rip_proof._decode_lab(lab_img.getpixel(centre)) == st["rip"]["targets"]["lab"][sid]
+            assert list(rgb_img.getpixel(centre)) == list(lab_d50_to_srgb(*st["patches"][sid]["target"]))
+    profile_proof.save_export(job_dir, config, "\n".join(lines).encode(), ".csv")  # still the CMYK proof's
+    rip_proof.save_export(job_dir, config, "with", "lab", "\n".join(lines).encode(), ".csv")
+    assert rip_proof.evaluate(job_dir, config, "with")["all"]["count"] == count
+    rs = rip_proof.status(job_dir, config)
+    assert rs["ready"] and "with" in rs["runs"] and not rs["both"]
 
 
 def test_regenerated_chart_leaves_no_old_pages(jobs_root):

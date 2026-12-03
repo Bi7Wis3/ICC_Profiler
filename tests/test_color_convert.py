@@ -1,6 +1,7 @@
 import pytest
 
 from icc_profiler import color_convert as cc
+from icc_profiler.color_convert import delta_e_2000
 
 
 # Reference pairs from Sharma, Wu & Dalal (2005), "The CIEDE2000 color-difference formula".
@@ -54,3 +55,19 @@ def test_relative_round_trip():
     white = (93.23, 0.84, -5.26)
     lab = (55.0, 40.0, -20.0)
     assert lab_absolute_to_relative(lab_relative_to_absolute(lab, white), white) == pytest.approx(lab, abs=0.001)
+
+
+def test_srgb_round_trip_and_white():
+    from icc_profiler.color_convert import lab_d50_to_srgb, srgb_to_lab_d50
+
+    assert srgb_to_lab_d50(255, 255, 255) == pytest.approx((100.0, 0.0, 0.0), abs=0.05)
+    lab = (54.94, 9.61, -24.79)  # ColorChecker blue flower: inside sRGB
+    assert delta_e_2000(srgb_to_lab_d50(*lab_d50_to_srgb(*lab)), lab) < 0.5
+
+
+def test_rip_proof_encoding():
+    from icc_profiler import rip_proof
+
+    enc = rip_proof.encode_targets([[50.0, 20.0, -30.0], [55.0, -37.0, -50.0]])
+    assert enc["lab"][1][0] == [50.2, 20.0, -30.0]  # 8-bit L rounds a little
+    assert enc["srgb"][1][1][1] > -37.0  # process cyan is outside sRGB: clipped, and judged as clipped

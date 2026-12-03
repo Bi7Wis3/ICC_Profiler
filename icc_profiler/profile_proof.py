@@ -273,35 +273,20 @@ def evaluate(job_dir: Path, config: JobConfig) -> dict:
     if not m.lab_reference:
         raise PipelineError("Set the illuminant/observer your colorimeter measured in on the job page first.")
 
-    white = st.get("media_white")
-    if not white:  # proofs made before the media white was stored
-        icc = stages.icc_path(job_dir, config)
-        stages._require_file(icc, "built .icc profile")
-        white = [round(v, 3) for v in media_white(config, icc, stages.logs_dir(job_dir) / "profile-proof.log")]
-        st["media_white"] = white
+    white = media_white_for(job_dir, config, st)
 
     with joblock.job_lock(job_dir):
-        table = csv_import.merge(
-            ti2_path(job_dir, config),
-            proof_dir(job_dir) / st["export"],
-            m.column_map,
-            lab_reference=m.lab_reference,
-            match_by=m.match_by,
-            specular=m.specular,
-            ignore_prefixes=m.ignore_name_prefixes,
-        )
-        loc_by_id = {r["SAMPLE_ID"]: r["SAMPLE_LOC"].strip('"') for r in cgats.read(ti2_path(job_dir, config)).rows}
-        rows, paper = [], None
-        for r in table.rows:
-            absolute = [float(r["LAB_L"]), float(r["LAB_A"]), float(r["LAB_B"])]
-            p = st["patches"].get(r["SAMPLE_ID"])
+        readings, paper = read_export(job_dir, config, proof_dir(job_dir) / st["export"])
+        loc_by_id = locs_by_id(job_dir, config)
+        rows = []
+        for sid, absolute in readings.items():
+            p = st["patches"].get(sid)
             if p is None:
-                paper = [round(v, 2) for v in absolute]
                 continue
             lab = lab_absolute_to_relative(tuple(absolute), tuple(white))
             rows.append({
                 **p,
-                "loc": loc_by_id.get(r["SAMPLE_ID"], ""),
+                "loc": loc_by_id.get(sid, ""),
                 "measured": [round(v, 2) for v in lab],
                 "measured_absolute": [round(v, 2) for v in absolute],
                 "de": round(delta_e_2000(tuple(p["target"]), tuple(lab)), 2),
@@ -311,6 +296,48 @@ def evaluate(job_dir: Path, config: JobConfig) -> dict:
         st["result"] = {"rows": rows, "paper": paper, "profile_id": st.get("profile_id"), "relative": True}
         _save(job_dir, st)
     return summarize(rows)
+
+
+def media_white_for(job_dir: Path, config: JobConfig, st: dict) -> list[float]:
+    """The profile's paper, stored with the proof (looked up for proofs made
+    before it was stored)."""
+    white = st.get("media_white")
+    if not white:
+        icc = stages.icc_path(job_dir, config)
+        stages._require_file(icc, "built .icc profile")
+        white = [round(v, 3) for v in media_white(config, icc, stages.logs_dir(job_dir) / "profile-proof.log")]
+        st["media_white"] = white
+    return white
+
+
+def locs_by_id(job_dir: Path, config: JobConfig) -> dict[str, str]:
+    return {r["SAMPLE_ID"]: r["SAMPLE_LOC"].strip('"') for r in cgats.read(ti2_path(job_dir, config)).rows}
+
+
+def read_export(job_dir: Path, config: JobConfig, export: Path) -> tuple[dict[str, list[float]], list[float] | None]:
+    """Absolute L*a*b* (D50) per sample id of a colorimeter export of the
+    proof chart, and the paper white reading (the patch with no target)."""
+    m = config.measurement.colorimeter_csv
+    if not m.lab_reference:
+        raise PipelineError("Set the illuminant/observer your colorimeter measured in on the job page first.")
+    table = csv_import.merge(
+        ti2_path(job_dir, config),
+        export,
+        m.column_map,
+        lab_reference=m.lab_reference,
+        match_by=m.match_by,
+        specular=m.specular,
+        ignore_prefixes=m.ignore_name_prefixes,
+    )
+    patches = _load(job_dir).get("patches", {})
+    readings, paper = {}, None
+    for r in table.rows:
+        lab = [float(r["LAB_L"]), float(r["LAB_A"]), float(r["LAB_B"])]
+        if r["SAMPLE_ID"] in patches:
+            readings[r["SAMPLE_ID"]] = lab
+        else:
+            paper = [round(v, 2) for v in lab]
+    return readings, paper
 
 
 def summarize(rows: list[dict]) -> dict:

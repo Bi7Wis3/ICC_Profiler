@@ -330,6 +330,19 @@ result also gives the print's distance from what the profile expected for
 the values sent, and warns when errors cluster in one printed strip. Files
 go to `08_proof/`.
 
+### With and without the profile in the RIP (Lab / sRGB proof)
+
+The profile proof is already converted to CMYK, so it prints the same
+whether the RIP has a profile set or not. "Make Lab/sRGB proof" makes the
+same chart (same layout and labels, so the same measuring order) with the
+colors themselves in it: a CIELab TIFF with the exact targets, and an sRGB
+TIFF (sRGB profile embedded) for RIPs that don't take Lab; colors outside
+sRGB are clipped and judged against the clipped color. Print one of them
+through the RIP twice, once with the job's profile as output profile and
+once without (the RIP's default), both relative colorimetric, measure both
+and upload each export. The page shows the scores side by side and, per
+color, how much closer the profile gets. Files go to `08_proof/rip/`.
+
 ## Spot colors (Pantone and other named colors)
 
 Colorimeter jobs: "Spot colors" on the job page. Colors can be added before

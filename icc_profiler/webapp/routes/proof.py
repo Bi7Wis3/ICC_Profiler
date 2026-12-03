@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
-from icc_profiler import profile_proof
+from icc_profiler import profile_proof, rip_proof
 from icc_profiler.errors import PipelineError
 from icc_profiler.webapp.common import job_dir, load_config, redirect_to_job, require_idle
 from icc_profiler.webapp.routes.chart import pdf_response, preview_png
@@ -73,3 +74,56 @@ def _summary_text(summary: dict) -> str:
     if inside:
         text += f" In gamut: average ΔE {inside['average']:.2f}, largest {inside['maximum']:.2f} ({inside['count']} colors)."
     return text
+
+
+# -- Lab/sRGB proof: the same colors printed through the RIP (rip_proof.py) --------
+
+
+@router.post("/jobs/{job_name}/proof/rip/make")
+def make_rip_proof(job_name: str):
+    config = load_config(job_name)
+    try:
+        require_idle(job_name)
+        count = rip_proof.make(job_dir(job_name), config)
+    except PipelineError as exc:
+        return redirect_to_job(job_name, False, str(exc))
+    return redirect_to_job(
+        job_name, True,
+        f"Lab and sRGB proof ready: the same {count} colors as the profile proof. Print one through the RIP, "
+        "once with the profile and once without.",
+    )
+
+
+@router.get("/jobs/{job_name}/proof/rip/file/{filename}")
+def rip_proof_file(job_name: str, filename: str):
+    jd = job_dir(job_name)
+    for kind in rip_proof.KINDS:
+        for path in rip_proof.files(jd, kind):
+            if path.name == filename:
+                return FileResponse(path, media_type="image/tiff", filename=path.name)
+    raise HTTPException(404, "File not found")
+
+
+@router.get("/jobs/{job_name}/proof/rip/preview/{filename}")
+def rip_proof_preview(job_name: str, filename: str):
+    for path in rip_proof.files(job_dir(job_name), "srgb"):
+        if path.name == filename:
+            return preview_png(path)
+    raise HTTPException(404, "File not found")
+
+
+@router.post("/jobs/{job_name}/proof/rip/upload")
+async def upload_rip_proof(job_name: str, file: UploadFile, run: str = Form(...), kind: str = Form(...)):
+    config = load_config(job_name)
+    jd = job_dir(job_name)
+    try:
+        require_idle(job_name)
+        rip_proof.save_export(jd, config, run, kind, await file.read(), Path(file.filename or "").suffix)
+        summary = rip_proof.evaluate(jd, config, run)
+    except PipelineError as exc:
+        return redirect_to_job(job_name, False, str(exc))
+    inside = summary["in_gamut"]
+    text = f"Print {rip_proof.RUNS[run]} compared."
+    if inside:
+        text += f" In gamut: average ΔE {inside['average']:.2f}, largest {inside['maximum']:.2f}."
+    return redirect_to_job(job_name, True, text)

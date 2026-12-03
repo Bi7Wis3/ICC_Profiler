@@ -290,3 +290,15 @@ def test_workflow_page_both_charts_and_proof(client):
 
     r = client.post("/jobs/web_flow/proof/generate", headers=ORIGIN, follow_redirects=False)
     assert "error=" in r.headers["location"] and "profile" in r.headers["location"]
+
+
+def test_rip_proof_needs_the_profile_proof(client):
+    _create(client, "web_rip")
+    r = client.post("/jobs/web_rip/proof/rip/make", headers=ORIGIN, follow_redirects=False)
+    assert "error=" in r.headers["location"] and "profile%20proof" in r.headers["location"]
+    r = client.post(
+        "/jobs/web_rip/proof/rip/upload", headers=ORIGIN, follow_redirects=False,
+        data={"run": "with", "kind": "lab"}, files={"file": ("x.csv", b"Name,L*,a*,b*\n", "text/csv")},
+    )
+    assert "error=" in r.headers["location"]
+    assert client.get("/jobs/web_rip/proof/rip/file/../../config.json").status_code == 404
