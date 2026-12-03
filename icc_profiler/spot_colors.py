@@ -269,6 +269,7 @@ def _lookup(config: JobConfig, icc: Path, argv_flags: list[str], values: list[li
     """Run xicclu on a batch of values; returns the output values per line."""
     if not values:
         return []
+    icc = icc.resolve()  # xicclu runs in the profile's folder
     argv = [stages._bin("xicclu", config), "-v0", *argv_flags, str(icc)]
     stdin = "\n".join(" ".join(f"{v:.6f}" for v in row) for row in values) + "\n"
     proc = argyll_tools.run(argv, log_file=log, input=stdin, cwd=icc.parent)
