@@ -21,7 +21,7 @@ from icc_profiler import (
     stages,
     state,
 )
-from icc_profiler.color_convert import D50_WHITE, xyz_to_lab
+from icc_profiler.color_convert import D50_WHITE, lab_relative_to_absolute, xyz_to_lab
 
 from .conftest import make_config
 
@@ -119,7 +119,7 @@ def test_colorimeter_pipeline_with_real_argyll(jobs_root, colorspace):
     rows = cgats.read(profile_proof.ti2_path(job_dir, config)).rows
     for i, row in enumerate(sorted(rows, key=lambda r: csv_import.loc_sort_key(r["SAMPLE_LOC"])), 1):
         p = st["patches"].get(row["SAMPLE_ID"])
-        L, a, b = p["expected"] if p else (95.0, 0.0, -2.0)
+        L, a, b = lab_relative_to_absolute(tuple(p["expected"]) if p else (100.0, 0.0, 0.0), tuple(st["media_white"]))
         lines.append(f"Sample{i},{L:.2f},{a:.2f},{b:.2f}")
     profile_proof.save_export(job_dir, config, "\n".join(lines).encode(), ".csv")
     summary = profile_proof.evaluate(job_dir, config)

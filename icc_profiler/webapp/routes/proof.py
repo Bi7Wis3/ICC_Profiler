@@ -52,8 +52,24 @@ async def upload_proof(job_name: str, file: UploadFile):
         summary = profile_proof.evaluate(jd, config)
     except PipelineError as exc:
         return redirect_to_job(job_name, False, str(exc))
+    return redirect_to_job(job_name, True, _summary_text(summary))
+
+
+@router.post("/jobs/{job_name}/proof/compare")
+def compare_proof(job_name: str):
+    """Compare the stored readings again, e.g. after a fix to the comparison."""
+    config = load_config(job_name)
+    try:
+        require_idle(job_name)
+        summary = profile_proof.evaluate(job_dir(job_name), config)
+    except PipelineError as exc:
+        return redirect_to_job(job_name, False, str(exc))
+    return redirect_to_job(job_name, True, _summary_text(summary))
+
+
+def _summary_text(summary: dict) -> str:
     inside = summary["in_gamut"]
-    text = "Profile proof read."
+    text = "Profile proof compared."
     if inside:
         text += f" In gamut: average ΔE {inside['average']:.2f}, largest {inside['maximum']:.2f} ({inside['count']} colors)."
-    return redirect_to_job(job_name, True, text)
+    return text

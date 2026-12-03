@@ -144,6 +144,7 @@ tbody tr:hover { background: rgba(102, 126, 234, 0.08); }
 .pill { padding: 3px 10px; border-radius: 10px; font-size: 0.85em; font-weight: 600; }
 .pill-done { background: rgba(76, 175, 80, 0.2); color: #81c784; }
 .pill-pending { background: rgba(255, 152, 0, 0.2); color: #ffb74d; }
+.pill-bad { background: rgba(244, 67, 54, 0.2); color: #e57373; }
 
 .progress { background: rgba(0, 0, 0, 0.3); border: 1px solid var(--border); border-radius: 6px; height: 8px; width: 140px; display: inline-block; vertical-align: middle; margin-right: 8px; overflow: hidden; }
 .progress-bar { background: linear-gradient(90deg, #667eea, #764ba2); height: 100%; border-radius: 6px; }

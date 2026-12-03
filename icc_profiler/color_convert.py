@@ -62,6 +62,23 @@ def xyz_to_lab(X: float, Y: float, Z: float, white=D65_WHITE) -> tuple[float, fl
     return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
 
 
+def lab_absolute_to_relative(lab: tuple[float, float, float], media_white_lab: tuple[float, float, float]) -> tuple[float, float, float]:
+    """A measured (absolute, D50) L*a*b* as the ICC relative colorimetric
+    intent sees it: the paper becomes perfect white (L*100, a*0, b*0).
+    Bradford adaptation from the media white to D50, which reproduces
+    ArgyllCMS's own relative values (checked against xicclu -ir / -ia)."""
+    xyz = lab_to_xyz(*lab, white=D50_WHITE)
+    white = lab_to_xyz(*media_white_lab, white=D50_WHITE)
+    return xyz_to_lab(*adapt_xyz(xyz, white, D50_WHITE), white=D50_WHITE)
+
+
+def lab_relative_to_absolute(lab: tuple[float, float, float], media_white_lab: tuple[float, float, float]) -> tuple[float, float, float]:
+    """The inverse of lab_absolute_to_relative: what a colorimeter reads."""
+    xyz = lab_to_xyz(*lab, white=D50_WHITE)
+    white = lab_to_xyz(*media_white_lab, white=D50_WHITE)
+    return xyz_to_lab(*adapt_xyz(xyz, D50_WHITE, white), white=D50_WHITE)
+
+
 def lab_d65_to_d50(L: float, a: float, b: float) -> tuple[float, float, float]:
     """Lab measured relative to D65 -> Lab relative to D50 (same observer)."""
     xyz_d65 = lab_to_xyz(L, a, b, D65_WHITE)

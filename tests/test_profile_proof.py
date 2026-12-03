@@ -1,6 +1,7 @@
 import pytest
 
 from icc_profiler import cgats, csv_import, profile_proof, spot_colors
+from icc_profiler.color_convert import lab_relative_to_absolute
 from icc_profiler.errors import PipelineError
 
 from .test_spot_colors import profiled_job  # noqa: F401 - fixture
@@ -13,7 +14,9 @@ def _readings(job_dir, config, shift=(0.0, 0.0, 0.0)):
     rows = cgats.read(profile_proof.ti2_path(job_dir, config)).rows
     for row in sorted(rows, key=lambda r: csv_import.loc_sort_key(r["SAMPLE_LOC"])):
         p = st["patches"].get(row["SAMPLE_ID"])
-        lab = [95.0, 0.0, -2.0] if p is None else [e + s for e, s in zip(p["expected"], shift)]
+        white = tuple(st["media_white"])
+        rel = (100.0, 0.0, 0.0) if p is None else tuple(e + s for e, s in zip(p["expected"], shift))
+        lab = lab_relative_to_absolute(rel, white)
         lines.append(f"{row['SAMPLE_LOC']},{lab[0]:.2f},{lab[1]:.2f},{lab[2]:.2f}")
     return "\n".join(lines).encode()
 
@@ -55,7 +58,10 @@ def test_proof_round_trip(profiled_job, fake_argyll):  # noqa: F811
     summary = profile_proof.evaluate(job_dir, config)
     rows = profile_proof.status(job_dir, config)["result"]["rows"]
     assert len(rows) == measured
-    assert summary["printer"]["average"] == pytest.approx(2.0 / 1.0, rel=0.5)  # the 2 L* shift
+    assert summary["printer"]["average"] == pytest.approx(2.0, rel=0.5)  # the 2 L* shift, nothing more
     st = profile_proof.status(job_dir, config)
-    assert st["result"]["paper"] == [95.0, 0.0, -2.0]
+    assert st["result"]["paper"] == pytest.approx(st["result"]["media_white"], abs=0.02)
+    assert st["result"]["paper_de"] < 0.1
+    assert not st["result"]["needs_compare"] and st["result"]["media_white"] is not None
+    assert "measured_absolute" in st["result"]["rows"][0]
     assert not st["outdated"]

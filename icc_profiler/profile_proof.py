@@ -14,6 +14,12 @@ own gamut (GAMUT_SAMPLES), and the job's spot colors. Colors the
 printer can't reach are marked "out of gamut" (the closest printable color
 is more than OUT_OF_GAMUT_DE away) and kept out of the main average.
 
+The targets and the profile's expectations are relative colorimetric: the
+paper counts as perfect white. The colorimeter measures absolute color, so
+the readings are converted to paper-relative (Bradford, from the profile's
+media white) before they are compared. Comparing them directly would add the
+paper's own color (a board at L*93, b*-5, say) to every patch.
+
 Colorimeter jobs only. Everything lives in 08_proof/:
     <job>_profile_proof.ti1/.ti2/.cht/.tif   the chart
     proof_export.<csv|xlsx>                  the colorimeter export of it
@@ -28,7 +34,7 @@ import statistics
 from pathlib import Path
 
 from icc_profiler import cgats, check_chart, csv_import, joblock, spot_colors, stages, target_colors
-from icc_profiler.color_convert import delta_e_2000, lab_d50_to_hex
+from icc_profiler.color_convert import delta_e_2000, lab_absolute_to_relative, lab_d50_to_hex
 from icc_profiler.config import JobConfig
 from icc_profiler.errors import PipelineError
 
@@ -143,6 +149,13 @@ def _save(job_dir: Path, data: dict) -> None:
     path.write_text(json.dumps(data, indent=2))
 
 
+def media_white(config: JobConfig, icc: Path, log: Path) -> list[float]:
+    """The paper as the profile knows it: absolute L*a*b* of no ink."""
+    fields = target_colors.FIELD_NAMES.get(config.chart.colorspace, [])
+    paper = [1.0] * len(fields) if config.chart.colorspace == "RGB" else [0.0] * len(fields)
+    return spot_colors._lookup(config, icc, ["-ff", "-ia", "-pl"], [paper], log)[0]
+
+
 def _require_colorimeter(config: JobConfig) -> None:
     if config.measurement.method != "colorimeter_csv":
         raise PipelineError("The profile proof is only available for colorimeter jobs.")
@@ -225,6 +238,7 @@ def generate(job_dir: Path, config: JobConfig) -> int:
         _save(job_dir, {
             "chart_id": _fingerprint(ti2_path(job_dir, config)),
             "profile_id": _fingerprint(icc),
+            "media_white": [round(v, 3) for v in media_white(config, icc, log)],
             "patches": info,
         })
     return len(patches)
@@ -259,6 +273,13 @@ def evaluate(job_dir: Path, config: JobConfig) -> dict:
     if not m.lab_reference:
         raise PipelineError("Set the illuminant/observer your colorimeter measured in on the job page first.")
 
+    white = st.get("media_white")
+    if not white:  # proofs made before the media white was stored
+        icc = stages.icc_path(job_dir, config)
+        stages._require_file(icc, "built .icc profile")
+        white = [round(v, 3) for v in media_white(config, icc, stages.logs_dir(job_dir) / "profile-proof.log")]
+        st["media_white"] = white
+
     with joblock.job_lock(job_dir):
         table = csv_import.merge(
             ti2_path(job_dir, config),
@@ -272,20 +293,22 @@ def evaluate(job_dir: Path, config: JobConfig) -> dict:
         loc_by_id = {r["SAMPLE_ID"]: r["SAMPLE_LOC"].strip('"') for r in cgats.read(ti2_path(job_dir, config)).rows}
         rows, paper = [], None
         for r in table.rows:
-            lab = [float(r["LAB_L"]), float(r["LAB_A"]), float(r["LAB_B"])]
+            absolute = [float(r["LAB_L"]), float(r["LAB_A"]), float(r["LAB_B"])]
             p = st["patches"].get(r["SAMPLE_ID"])
             if p is None:
-                paper = [round(v, 2) for v in lab]
+                paper = [round(v, 2) for v in absolute]
                 continue
+            lab = lab_absolute_to_relative(tuple(absolute), tuple(white))
             rows.append({
                 **p,
                 "loc": loc_by_id.get(r["SAMPLE_ID"], ""),
                 "measured": [round(v, 2) for v in lab],
+                "measured_absolute": [round(v, 2) for v in absolute],
                 "de": round(delta_e_2000(tuple(p["target"]), tuple(lab)), 2),
                 "de_expected": round(delta_e_2000(tuple(p["expected"]), tuple(lab)), 2),
             })
         rows.sort(key=lambda r: csv_import.loc_sort_key(r["loc"]))
-        st["result"] = {"rows": rows, "paper": paper, "profile_id": st.get("profile_id")}
+        st["result"] = {"rows": rows, "paper": paper, "profile_id": st.get("profile_id"), "relative": True}
         _save(job_dir, st)
     return summarize(rows)
 
@@ -333,7 +356,18 @@ def status(job_dir: Path, config: JobConfig) -> dict:
                 "target_hex": lab_d50_to_hex(*r["target"]),
                 "measured_hex": lab_d50_to_hex(*r["measured"]),
             })
-        summary = {**summarize(result["rows"]), "rows": rows, "paper": result.get("paper")}
+        paper = result.get("paper")
+        white = st.get("media_white")
+        summary = {
+            **summarize(result["rows"]),
+            "rows": rows,
+            "paper": paper,
+            "media_white": white,
+            # The proof's paper differs from the one the profile was made on.
+            "paper_de": round(delta_e_2000(tuple(paper), tuple(white)), 2) if paper and white else None,
+            # Results from before readings were made paper-relative are wrong.
+            "needs_compare": not result.get("relative"),
+        }
     locs = []
     if has_chart:
         locs = sorted((r["SAMPLE_LOC"] for r in cgats.read(ti2_path(job_dir, config)).rows), key=csv_import.loc_sort_key)

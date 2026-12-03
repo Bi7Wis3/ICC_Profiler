@@ -320,7 +320,12 @@ the way a RIP or Photoshop does it (the profile's B2A table, relative
 colorimetric, `xicclu -fb`), printed with no color management (strips L, M,
 …), measured, and compared with the color that was asked for (ΔE2000).
 Colors the printer can't reach (the closest printable color is more than 1
-ΔE away) are listed as out of gamut and kept out of the main average. The
+ΔE away) are listed as out of gamut and kept out of the main average.
+The colorimeter reads absolute color, but the proof is rendered relative
+colorimetric (the paper is white), so readings are converted to
+paper-relative first (Bradford, from the profile's media white, as
+ArgyllCMS does). The page also compares the proof's paper with the
+profile's paper and warns when they differ by more than 2 ΔE. The
 result also gives the print's distance from what the profile expected for
 the values sent, and warns when errors cluster in one printed strip. Files
 go to `08_proof/`.

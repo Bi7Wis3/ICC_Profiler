@@ -36,3 +36,21 @@ def test_lab_d65_to_d50_keeps_neutrals_neutral():
 def test_lab_xyz_round_trip():
     lab = (42.0, 18.0, -33.0)
     assert cc.xyz_to_lab(*cc.lab_to_xyz(*lab, cc.D50_WHITE), white=cc.D50_WHITE) == pytest.approx(lab, abs=1e-6)
+
+
+def test_absolute_to_relative_matches_argyll():
+    """xicclu -ff -ia / -ir on a real board profile: paper L*93.2 a*0.84 b*-5.26."""
+    from icc_profiler.color_convert import lab_absolute_to_relative
+
+    white = (93.231939, 0.837066, -5.262090)
+    rel = lab_absolute_to_relative((70.138329, 30.154554, 20.642356), white)
+    assert rel == pytest.approx((75.543337, 31.929376, 25.710285), abs=0.01)
+    assert lab_absolute_to_relative(white, white) == pytest.approx((100.0, 0.0, 0.0), abs=0.01)
+
+
+def test_relative_round_trip():
+    from icc_profiler.color_convert import lab_absolute_to_relative, lab_relative_to_absolute
+
+    white = (93.23, 0.84, -5.26)
+    lab = (55.0, 40.0, -20.0)
+    assert lab_absolute_to_relative(lab_relative_to_absolute(lab, white), white) == pytest.approx(lab, abs=0.001)

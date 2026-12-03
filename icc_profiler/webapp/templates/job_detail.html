@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{{ job_name }} - {{ branding.app_name }}{% endblock %}
 {% block content %}
+{% macro de_pill(value) -%}
+<span class="pill {{ 'pill-done' if value < 2 else ('pill-pending' if value <= 3 else 'pill-bad') }}"
+      title="Under 2 very good, 2–3 good, above 3 worth a look">avg ΔE {{ "%.2f"|format(value) }}</span>
+{%- endmacro %}
 <p><a href="/">&larr; All jobs</a></p>
 <h1>{{ job_name }}</h1>
 <p class="subtitle">{{ config.printer_name or "—" }} / {{ config.paper_name or "—" }}
@@ -93,7 +97,7 @@
       <tr>
         <td>{{ ns.n }}</td>
         <td><a href="#check">Check the profile</a><br><small>check chart readings against the profile's predictions</small></td>
-        <td>{% if check.result %}<span class="pill pill-done">avg ΔE {{ "%.2f"|format(check.result.average_de|float) }}</span>{% if check.result.outdated %} <small>(out of date)</small>{% endif %}
+        <td>{% if check.result %}{{ de_pill(check.result.average_de|float) }}{% if check.result.outdated %} <small>(out of date)</small>{% endif %}
             {% else %}<span class="pill pill-pending">pending</span>{% endif %}</td>
         <td><a href="#check">open</a></td>
       </tr>
@@ -103,7 +107,7 @@
       <tr>
         <td>{{ ns.n }}</td>
         <td><a href="#proof">Profile proof</a><br><small>known colors printed through the profile, measured and compared with the target</small></td>
-        <td>{% if proof.result and proof.result.in_gamut %}<span class="pill pill-done">avg ΔE {{ "%.2f"|format(proof.result.in_gamut.average) }}</span>{% if proof.outdated %} <small>(older profile)</small>{% endif %}
+        <td>{% if proof.result and proof.result.in_gamut %}{{ de_pill(proof.result.in_gamut.average) }}{% if proof.result.needs_compare %} <small>(compare again)</small>{% endif %}{% if proof.outdated %} <small>(older profile)</small>{% endif %}
             {% elif proof.has_chart %}<span class="pill pill-pending">print and measure</span>
             {% else %}<span class="pill pill-pending">pending</span>{% endif %}</td>
         <td><a href="#proof">open</a></td>
@@ -510,6 +514,15 @@
   {% endif %}
   {% if proof.result %}
     {% set r = proof.result %}
+    {% if r.needs_compare %}
+    <p class="warning">⚠ This result was calculated before the readings were made paper-relative, so it counts the
+      paper's own color as an error on every patch. Compare it again (your readings are kept).</p>
+    {% endif %}
+    {% if proof.export %}
+    <form method="post" action="/jobs/{{ job_name }}/proof/compare" style="display:inline">
+      <button type="submit">Compare again</button>
+    </form>
+    {% endif %}
     <p>
       {% if r.in_gamut %}<strong>Colors the printer can reach ({{ r.in_gamut.count }}):</strong>
         average ΔE {{ "%.2f"|format(r.in_gamut.average) }}, largest {{ "%.2f"|format(r.in_gamut.maximum) }}.{% endif %}
@@ -519,7 +532,13 @@
       {% if r.printer %}<br><small>Print vs. what the profile expected for the CMYK sent: average ΔE
         {{ "%.2f"|format(r.printer.average) }}. If this is high while the check chart is good, look at the print
         run rather than the profile.</small>{% endif %}
-      {% if r.paper %}<br><small>Paper white measured L* {{ r.paper[0] }} a* {{ r.paper[1] }} b* {{ r.paper[2] }}.</small>{% endif %}
+      {% if r.paper %}<br><small>Paper white measured L* {{ r.paper[0] }} a* {{ r.paper[1] }} b* {{ r.paper[2] }}{% if r.media_white %},
+        the profile's paper L* {{ "%.1f"|format(r.media_white[0]) }} a* {{ "%.1f"|format(r.media_white[1]) }} b* {{ "%.1f"|format(r.media_white[2]) }}
+        (ΔE {{ "%.2f"|format(r.paper_de) }}){% endif %}. Readings are compared relative to the paper, as the profile
+        renders them (relative colorimetric).</small>{% endif %}
+      {% if r.paper_de and r.paper_de > 2 %}<br><span class="warning">⚠ The proof's paper differs from the paper the
+        profile was made on (ΔE {{ "%.2f"|format(r.paper_de) }}): another batch or side of the board? That alone
+        shifts every color.</span>{% endif %}
     </p>
     {% if r.strip_warning %}
     <p class="warning">⚠ <strong>Printing problem, not a profile problem:</strong> {{ r.strip_warning_text }}</p>
