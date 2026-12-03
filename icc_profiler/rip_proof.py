@@ -5,10 +5,14 @@ device values, so it prints the same with or without a profile in the RIP.
 This makes the same chart -- same layout, same patch labels, so the same
 measuring order -- but with every patch stored as the color itself:
 
-    <job>_rip_proof_lab.tif    CIELab TIFF (D50), the target colors exactly
-    <job>_rip_proof_srgb.tif   sRGB TIFF with the sRGB profile embedded, for
-                               RIPs that don't take Lab; colors outside sRGB
-                               are clipped, and their target is the clipped color
+    <job>_rip_proof_lab.pdf    the patches in PDF's own CIELab color space
+                               (D50): the target colors exactly
+    <job>_rip_proof_srgb.pdf   the patches in sRGB (ICC profile embedded),
+                               for RIPs that don't take Lab; colors outside
+                               sRGB are clipped, and their target is the
+                               clipped color
+
+(the page images are kept as <job>_rip_proof_<kind>.tif for the previews.)
 
 Print one of them through the RIP twice -- once with this job's profile as
 the output profile, once without (the RIP's default) -- relative colorimetric,
@@ -21,8 +25,10 @@ profile proof makes it outdated.
 from __future__ import annotations
 
 import statistics
+import zlib
 from pathlib import Path
 
+import pikepdf
 from PIL import Image, ImageCms
 
 from icc_profiler import cgats, chart_layout, csv_import, joblock, profile_proof, target_colors
@@ -36,7 +42,7 @@ from icc_profiler.color_convert import (
 from icc_profiler.config import JobConfig
 from icc_profiler.errors import PipelineError
 
-KINDS = {"lab": "CIELab TIFF", "srgb": "sRGB TIFF"}
+KINDS = {"lab": "Lab PDF", "srgb": "sRGB PDF"}
 RUNS = {"with": "with the profile", "without": "without a profile"}
 
 
@@ -47,6 +53,49 @@ def rip_dir(job_dir: Path) -> Path:
 def file_path(job_dir: Path, config: JobConfig, kind: str, page: int = 0, pages: int = 1) -> Path:
     suffix = f"_{page + 1:02d}" if pages > 1 else ""
     return rip_dir(job_dir) / f"{config.job_name}_rip_proof_{kind}{suffix}.tif"
+
+
+def pdf_path(job_dir: Path, config: JobConfig, kind: str) -> Path:
+    return rip_dir(job_dir) / f"{config.job_name}_rip_proof_{kind}.pdf"
+
+
+def write_pdf(pages: list[tuple[Image.Image, tuple[float, float]]], dest: Path, kind: str) -> None:
+    """One page per image at its own size (from its dpi), the image in the
+    PDF color space that says what its colors are: /Lab (D50) for "lab",
+    ICC-based sRGB for "srgb". A RIP converts either to the printer's ink
+    with whatever output profile it is set to -- or its default."""
+    pdf = pikepdf.Pdf.new()
+    if kind == "lab":
+        cs = pikepdf.Array([
+            pikepdf.Name.Lab,
+            pikepdf.Dictionary(WhitePoint=[0.9642, 1.0, 0.8249], Range=[-128, 127, -128, 127]),
+        ])
+        decode = [0, 100, -128, 127, -128, 127]
+    else:
+        icc = pikepdf.Stream(pdf, ImageCms.ImageCmsProfile(_srgb_profile()).tobytes())
+        icc.N = 3
+        icc.Alternate = pikepdf.Name.DeviceRGB
+        cs = pikepdf.Array([pikepdf.Name.ICCBased, icc])
+        decode = None
+    for img, dpi in pages:
+        w, h = round(img.width * 72 / float(dpi[0]), 4), round(img.height * 72 / float(dpi[1]), 4)
+        # Pillow's LAB bytes hold a/b signed; PDF's Decode wants them offset
+        # by 128, which is how Pillow keeps the bands themselves.
+        raw = Image.merge("RGB", img.split()).tobytes() if img.mode == "LAB" else img.tobytes()
+        xobj = pikepdf.Stream(pdf, zlib.compress(raw, 6))
+        xobj.Type = pikepdf.Name.XObject
+        xobj.Subtype = pikepdf.Name.Image
+        xobj.Width, xobj.Height = img.width, img.height
+        xobj.ColorSpace = cs
+        xobj.BitsPerComponent = 8
+        xobj.Filter = pikepdf.Name.FlateDecode
+        xobj.Interpolate = False
+        if decode:
+            xobj.Decode = decode
+        page = pdf.add_blank_page(page_size=(w, h))
+        page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=xobj))
+        page.Contents = pdf.make_stream(f"q {w:.4f} 0 0 {h:.4f} 0 0 cm /Im0 Do Q".encode())
+    pdf.save(dest)
 
 
 def files(job_dir: Path, kind: str) -> list[Path]:
@@ -187,6 +236,8 @@ def make(job_dir: Path, config: JobConfig) -> int:
         for kind in KINDS:
             for old in files(job_dir, kind):
                 old.unlink()
+            pdf_path(job_dir, config, kind).unlink(missing_ok=True)
+        out_pages: dict[str, list] = {kind: [] for kind in KINDS}
         for n, (tif, cht) in enumerate(zip(tifs, chts)):
             with Image.open(tif) as im:
                 im.load()
@@ -215,6 +266,10 @@ def make(job_dir: Path, config: JobConfig) -> int:
                 file_path(job_dir, config, "srgb", n, len(tifs)), dpi=dpi, compression="tiff_lzw",
                 icc_profile=ImageCms.ImageCmsProfile(_srgb_profile()).tobytes(),
             )
+            out_pages["lab"].append((lab, dpi))
+            out_pages["srgb"].append((rgb, dpi))
+        for kind, pages in out_pages.items():
+            write_pdf(pages, pdf_path(job_dir, config, kind), kind)
 
         st["rip"] = {
             "chart_id": st.get("chart_id"),
@@ -230,7 +285,7 @@ def save_export(job_dir: Path, config: JobConfig, run: str, kind: str, data: byt
         raise PipelineError("Choose whether this print was made with or without the profile, and which file.")
     st = profile_proof._load(job_dir)
     rip = st.get("rip")
-    if not rip or rip.get("chart_id") != st.get("chart_id") or not files(job_dir, kind):
+    if not rip or rip.get("chart_id") != st.get("chart_id") or not pdf_path(job_dir, config, kind).is_file():
         raise PipelineError("Make the Lab/sRGB proof first, then upload the measurements of it.")
     suffix = ".csv" if suffix.lower() == ".txt" else suffix.lower()
     if suffix not in (".csv", ".xlsx"):
@@ -296,7 +351,7 @@ def status(job_dir: Path, config: JobConfig) -> dict:
     """The Lab/sRGB proof part of the profile proof section."""
     st = profile_proof._load(job_dir)
     rip = st.get("rip") or {}
-    current = bool(rip) and rip.get("chart_id") == st.get("chart_id") and bool(files(job_dir, "lab"))
+    current = bool(rip) and rip.get("chart_id") == st.get("chart_id") and pdf_path(job_dir, config, "lab").is_file()
     runs = {}
     by_id: dict[str, dict] = {}
     if current:
@@ -324,7 +379,7 @@ def status(job_dir: Path, config: JobConfig) -> dict:
     return {
         "ready": current,
         "outdated": bool(rip) and not current,
-        "files": {kind: [p.name for p in files(job_dir, kind)] for kind in KINDS} if current else {},
+        "files": {kind: pdf_path(job_dir, config, kind).name for kind in KINDS} if current else {},
         "runs": runs,
         "rows": rows,
         "both": "with" in runs and "without" in runs and all(runs[r]["summary"] for r in RUNS),

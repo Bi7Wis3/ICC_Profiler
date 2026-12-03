@@ -568,8 +568,8 @@
   {% set rp = proof.rip %}
   <h3>With and without the profile in the RIP (Lab / sRGB proof)</h3>
   <p>The proof above is already converted to CMYK, so it prints the same whether the RIP has a profile set or
-     not. This is the same chart with the colors themselves in it, as a <strong>Lab TIFF</strong> (the exact target
-     colors) and an <strong>sRGB TIFF</strong> (for RIPs that don't take Lab; colors outside sRGB are clipped and
+     not. This is the same chart with the colors themselves in it, as a <strong>Lab PDF</strong> (the exact target
+     colors) and an <strong>sRGB PDF</strong> (for RIPs that don't take Lab; colors outside sRGB are clipped and
      judged against the clipped color). Print one of them through the RIP <strong>twice</strong>: once with this
      job's profile as the output profile, once without it (the RIP's default), both <strong>relative
      colorimetric</strong>, same media and print mode as the chart. Measure both in the same order as the proof.</p>
@@ -580,10 +580,8 @@
   {% if rp.outdated %}<p class="warning">⚠ The Lab/sRGB proof belongs to an earlier profile proof. Make it again.</p>{% endif %}
   {% if rp.ready %}
     <p>
-    {% for kind, names in rp.files.items() %}
-      {% for f in names %}
-        <a href="/jobs/{{ job_name }}/proof/rip/file/{{ f }}"><button type="button">Download {{ "Lab" if kind == "lab" else "sRGB" }} TIFF{% if names|length > 1 %} ({{ loop.index }}){% endif %}</button></a>
-      {% endfor %}
+    {% for kind, f in rp.files.items() %}
+        <a href="/jobs/{{ job_name }}/proof/rip/file/{{ f }}"><button type="button">Download {{ "Lab" if kind == "lab" else "sRGB" }} PDF</button></a>
     {% endfor %}
     </p>
     {% for run, label in [("with", "With the profile"), ("without", "Without a profile")] %}
@@ -594,8 +592,8 @@
       <input type="hidden" name="run" value="{{ run }}">
       <label>printed from
         <select name="kind">
-          <option value="lab" {% if rp.runs[run] and rp.runs[run].kind == "srgb" %}{% else %}selected{% endif %}>the Lab TIFF</option>
-          <option value="srgb" {% if rp.runs[run] and rp.runs[run].kind == "srgb" %}selected{% endif %}>the sRGB TIFF</option>
+          <option value="lab" {% if rp.runs[run] and rp.runs[run].kind == "srgb" %}{% else %}selected{% endif %}>the Lab PDF</option>
+          <option value="srgb" {% if rp.runs[run] and rp.runs[run].kind == "srgb" %}selected{% endif %}>the sRGB PDF</option>
         </select>
       </label>
       <button type="submit">Upload and compare</button>

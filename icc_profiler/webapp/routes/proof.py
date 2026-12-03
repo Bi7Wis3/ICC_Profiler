@@ -97,10 +97,11 @@ def make_rip_proof(job_name: str):
 @router.get("/jobs/{job_name}/proof/rip/file/{filename}")
 def rip_proof_file(job_name: str, filename: str):
     jd = job_dir(job_name)
+    config = load_config(job_name)
     for kind in rip_proof.KINDS:
-        for path in rip_proof.files(jd, kind):
-            if path.name == filename:
-                return FileResponse(path, media_type="image/tiff", filename=path.name)
+        path = rip_proof.pdf_path(jd, config, kind)
+        if path.name == filename and path.is_file():
+            return FileResponse(path, media_type="application/pdf", filename=path.name)
     raise HTTPException(404, "File not found")
 
 

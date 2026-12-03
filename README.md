@@ -335,8 +335,8 @@ go to `08_proof/`.
 The profile proof is already converted to CMYK, so it prints the same
 whether the RIP has a profile set or not. "Make Lab/sRGB proof" makes the
 same chart (same layout and labels, so the same measuring order) with the
-colors themselves in it: a CIELab TIFF with the exact targets, and an sRGB
-TIFF (sRGB profile embedded) for RIPs that don't take Lab; colors outside
+colors themselves in it: a PDF in PDF's own Lab color space (D50) with the
+exact targets, and an sRGB PDF (sRGB profile embedded) for RIPs that don't take Lab; colors outside
 sRGB are clipped and judged against the clipped color. Print one of them
 through the RIP twice, once with the job's profile as output profile and
 once without (the RIP's default), both relative colorimetric, measure both

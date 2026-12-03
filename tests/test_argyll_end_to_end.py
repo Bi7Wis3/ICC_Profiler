@@ -146,6 +146,12 @@ def test_colorimeter_pipeline_with_real_argyll(jobs_root, colorspace):
             centre = ((x0 + x1) // 2, (y0 + y1) // 2)
             assert rip_proof._decode_lab(lab_img.getpixel(centre)) == st["rip"]["targets"]["lab"][sid]
             assert list(rgb_img.getpixel(centre)) == list(lab_d50_to_srgb(*st["patches"][sid]["target"]))
+    import pikepdf
+
+    for kind, space in (("lab", "/Lab"), ("srgb", "/ICCBased")):
+        with pikepdf.open(rip_proof.pdf_path(job_dir, config, kind)) as pdf:
+            image = pdf.pages[0].Resources.XObject.Im0
+            assert str(image.ColorSpace[0]) == space and int(image.Width) == lab_img.width
     profile_proof.save_export(job_dir, config, "\n".join(lines).encode(), ".csv")  # still the CMYK proof's
     rip_proof.save_export(job_dir, config, "with", "lab", "\n".join(lines).encode(), ".csv")
     assert rip_proof.evaluate(job_dir, config, "with")["all"]["count"] == count
