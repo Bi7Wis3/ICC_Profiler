@@ -1,6 +1,7 @@
 """Shared helpers for the web UI routes: paths, templates, job listing."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from urllib.parse import quote
 
@@ -23,6 +24,8 @@ JOBS_ROOT = default_jobs_root()
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.globals["branding"] = load_branding()
+# Set by the desktop app (icc_profiler/desktop.py) before it imports the UI.
+templates.env.globals["desktop_app"] = os.environ.get("ICC_PROFILER_DESKTOP") == "1"
 
 
 def job_dir(job_name: str) -> Path:

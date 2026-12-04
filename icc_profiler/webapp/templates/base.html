@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="icon" href="{{ branding.logo }}">
+  <link rel="icon" href="{{ branding.icon }}">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -33,6 +33,7 @@
     <footer>{{ branding.app_name }} &middot; By <a href="{{ branding.footer_credit_url }}">{{ branding.footer_credit_name }}</a> </footer>
   </div>
   <script src="/static/js/theme.js"></script>
+  {% if desktop_app %}<script src="/static/js/desktop.js"></script>{% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

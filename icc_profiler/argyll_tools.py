@@ -15,6 +15,10 @@ from pathlib import Path
 
 from icc_profiler.errors import ArgyllNotFoundError, PipelineError
 
+# The desktop app runs without a console on Windows (pythonw.exe): without
+# this flag every Argyll tool would flash a console window of its own.
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
 REQUIRED_TOOLS = ["targen", "printtarg", "scanin", "colprof", "profcheck"]
 
 # Keep a decent tail of output in raised errors without dumping megabytes
@@ -122,7 +126,7 @@ def doctor(bin_dir: str | None = None) -> dict[str, dict]:
             # invocation or `-?`; exit code is non-zero either way, which is
             # expected here -- we only want the banner text, not success.
             proc = subprocess.run(
-                [path], capture_output=True, text=True, timeout=10
+                [path], capture_output=True, text=True, timeout=10, creationflags=NO_WINDOW
             )
             version_output = (proc.stdout + proc.stderr).strip().splitlines()
             version_output = version_output[0] if version_output else ""
@@ -149,6 +153,7 @@ def run(
             input=input,
             cwd=str(cwd) if cwd else None,
             timeout=timeout,
+            creationflags=NO_WINDOW,
         )
     except FileNotFoundError as exc:
         raise ArgyllNotFoundError(argv[0]) from exc

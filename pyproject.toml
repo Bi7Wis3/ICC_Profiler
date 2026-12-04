@@ -20,6 +20,9 @@ dev = ["pytest>=8", "httpx>=0.27", "ruff==0.17.0"]
 [project.scripts]
 icc_profiler = "icc_profiler.cli:main"
 
+[project.gui-scripts]
+icc_profiler_app = "icc_profiler.desktop:main"
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"

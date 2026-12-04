@@ -1,6 +1,9 @@
 """Build the portable ICC Profiler: runs from a USB drive on Windows and Linux.
 
-Nothing needs to be installed on the PC. One folder holds a private Python
+Nothing needs to be installed on the PC. It starts as a desktop app
+("ICC Profiler.exe" on Windows, Start_Linux.sh / "ICC Profiler.desktop" on
+Linux): one program window, no browser tab and no console to keep open
+(see icc_profiler/desktop.py). One folder holds a private Python
 and ArgyllCMS for each platform, the app, and one shared jobs folder, so a
 job started on Windows can be finished on Linux and the other way round.
 
@@ -87,9 +90,11 @@ USER_DATA = {"jobs", "shared"}  # kept on rebuild, left out of the zip
 # measurement files) is the user's and stays.
 BUILD_OUTPUTS = {
     "app", "configs", "runtime", "README.md", "README.txt",
+    "ICC Profiler.exe", "ICC Profiler.desktop",
     "Start_Windows.bat", "Start_Linux.sh", "icc_profiler.bat", "icc_profiler.sh",
 }
-PORT = 8008
+LAUNCHER_DIR = ROOT / "scripts" / "launcher"
+WIN_EXE = "ICC Profiler.exe"
 PY_MM = ".".join(PYTHON_VERSION.split(".")[:2])  # "3.14"
 
 
@@ -279,15 +284,13 @@ set "ICC_PY=%ICC_HOME%runtime\windows\python\python.exe"
 """
 
 START_WINDOWS = r"""@echo off
-rem ICC Profiler (portable). Double-click to start; the browser opens on
-rem http://localhost:{PORT}. Close this window to stop.
-rem Extra arguments are passed to uvicorn, e.g. Start_Windows.bat --port 8080
+rem ICC Profiler with a console window that shows what it does: for
+rem troubleshooting. Normally start "ICC Profiler.exe" instead.
+rem   Start_Windows.bat --browser   open in the normal browser, not an app window
 setlocal
 cd /d "%~dp0"
 """ + WIN_ENV + r"""
-if "%~1"=="" start "" /min cmd /c "timeout /t 3 /nobreak >nul & start http://localhost:{PORT}"
-echo Starting ICC Profiler on http://localhost:{PORT} - close this window to stop.
-"%ICC_PY%" -m uvicorn icc_profiler.webapp.app:app --port {PORT} %*
+"%ICC_PY%" -m icc_profiler.desktop %*
 if errorlevel 1 pause
 endlocal
 """
@@ -304,6 +307,15 @@ LINUX_ENV = r"""# Sourced by Start_Linux.sh and icc_profiler.sh: sets up the bun
 # Python and ArgyllCMS. Needs bash.
 ICC_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ICC_RT="$ICC_HOME/runtime/linux"
+
+_icc_tell() {
+    # Started from the file manager or the menu there is no terminal to
+    # print to: show it as a desktop notification too.
+    echo "$1" >&2
+    if [ ! -t 2 ] && command -v notify-send >/dev/null 2>&1; then
+        notify-send "ICC Profiler" "$1" 2>/dev/null || true
+    fi
+}
 
 _icc_works() {
     # Exit code 126 = not allowed to execute (noexec mount or missing x bit).
@@ -324,7 +336,7 @@ if ! _icc_works "$ICC_RT"; then
     # instead; the jobs stay on the drive.
     _icc_cache="${XDG_CACHE_HOME:-$HOME/.cache}/icc_profiler_portable/$(cat "$ICC_RT/BUILD_ID")"
     if ! _icc_works "$_icc_cache"; then
-        echo "Copying Python and ArgyllCMS to $_icc_cache (first run on this PC only)..."
+        _icc_tell "Copying Python and ArgyllCMS to $_icc_cache (first run on this PC only)..."
         rm -rf "$_icc_cache" "$_icc_cache.tmp"
         mkdir -p "$_icc_cache.tmp"
         cp -r "$ICC_RT/python" "$ICC_RT/argyll" "$_icc_cache.tmp/"
@@ -336,7 +348,7 @@ if ! _icc_works "$ICC_RT"; then
         export LD_LIBRARY_PATH="$ICC_RT/argyll/lib:$LD_LIBRARY_PATH"
     fi
     if ! _icc_works "$ICC_RT"; then
-        echo "error: cannot run the bundled Python/ArgyllCMS on this PC (x86_64 Linux, glibc 2.28+ needed)." >&2
+        _icc_tell "error: cannot run the bundled Python/ArgyllCMS on this PC (x86_64 Linux, glibc 2.28+ needed)."
         exit 1
     fi
 fi
@@ -348,7 +360,7 @@ if ! ( touch "$ICC_HOME/jobs/.write_test" && rm -f "$ICC_HOME/jobs/.write_test" 
     mkdir -p "$ICC_DATA/jobs" "$ICC_DATA/shared/it8_references"
     cp -rn "$ICC_HOME/jobs/." "$ICC_DATA/jobs/" 2>/dev/null || true
     cp -rn "$ICC_HOME/shared/." "$ICC_DATA/shared/" 2>/dev/null || true
-    echo "note: $ICC_HOME is read-only; jobs are saved in $ICC_DATA/jobs" >&2
+    _icc_tell "note: $ICC_HOME is read-only; jobs are saved in $ICC_DATA/jobs"
 fi
 
 export PATH="$ICC_RT/argyll/bin:$PATH"
@@ -358,17 +370,27 @@ ICC_PY="$ICC_RT/python/bin/python3"
 """
 
 START_LINUX = r"""#!/usr/bin/env bash
-# ICC Profiler (portable). Start with:  bash Start_Linux.sh
-# The browser opens on http://localhost:{PORT}; press Ctrl+C to stop.
-# Extra arguments are passed to uvicorn, e.g. bash Start_Linux.sh --port 8080
+# ICC Profiler (portable) as a desktop app:  bash Start_Linux.sh
+#   bash Start_Linux.sh --install-menu   add it to the applications menu
+#   bash Start_Linux.sh --browser        open in the normal browser instead
 set -eu
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/runtime/linux/env.sh"
 cd "$ICC_HOME"
-if [ $# -eq 0 ] && command -v xdg-open >/dev/null 2>&1; then
-    (sleep 3; xdg-open http://localhost:{PORT} >/dev/null 2>&1 || true) &
-fi
-echo "Starting ICC Profiler on http://localhost:{PORT} (Ctrl+C to stop)"
-exec "$ICC_PY" -m uvicorn icc_profiler.webapp.app:app --port {PORT} "$@"
+export ICC_LAUNCHER="$ICC_HOME/Start_Linux.sh"
+exec "$ICC_PY" -m icc_profiler.desktop "$@"
+"""
+
+# Double-clickable in the file manager (it may ask to "trust" or "allow
+# launching" it first). %k is this file's own path, so it works from any
+# folder or USB drive; an icon can't be relative, --install-menu adds one.
+LINUX_DESKTOP = """[Desktop Entry]
+Type=Application
+Name=ICC Profiler
+Comment=Build custom ICC printer profiles
+Exec=sh -c 'exec bash "$(dirname "$0")/Start_Linux.sh"' %k
+Icon=applications-graphics
+Terminal=false
+StartupWMClass=ICC Profiler
 """
 
 CLI_LINUX = r"""#!/usr/bin/env bash
@@ -384,11 +406,30 @@ README_TXT = """ICC Profiler - portable version (Windows and Linux)
 Nothing needs to be installed. Copy this folder to a USB drive (or
 anywhere else) and start it:
 
-  Windows:  double-click Start_Windows.bat
-  Linux:    open a terminal in this folder and run:  bash Start_Linux.sh
+  Windows:  double-click "ICC Profiler.exe"
+  Linux:    double-click "ICC Profiler.desktop" (the file manager may ask
+            to trust it / allow launching first), or run:
+            bash Start_Linux.sh
+            To add it to the applications menu (with icon), run once:
+            bash Start_Linux.sh --install-menu
 
-Your browser opens on http://localhost:{PORT}. To stop, close the black
-window (Windows) or press Ctrl+C in the terminal (Linux).
+ICC Profiler opens in its own window. Close the window to stop it; a
+profile that is still being built finishes and is saved first. Starting
+it again while it runs opens a second window.
+
+The window is drawn by a browser that is already on the PC (Microsoft
+Edge, which every Windows 10/11 has; on Linux Chrome, Chromium, Edge,
+Brave or Vivaldi), as a plain app window with settings of its own: your
+normal browser, its tabs and history are not touched. A Linux PC without
+any of those opens the default browser instead. The program talks to the
+window only inside this PC (127.0.0.1); nothing is reachable from the
+network.
+
+Start_Windows.bat does the same with a console window that shows what
+happens, for troubleshooting. Add --browser to either start script to
+use a normal browser tab. Log file:
+  Windows: %LOCALAPPDATA%\\ICC_Profiler\\desktop.log
+  Linux:   ~/.local/state/ICC_Profiler/desktop.log
 
 Both systems use the same jobs\\ folder, so you can start a job on one PC
 and continue on another.
@@ -410,7 +451,7 @@ FAT32/exFAT), the first start copies Python and ArgyllCMS to
 ~/.cache/icc_profiler_portable on that PC; your jobs stay on the drive.
 If the drive is read-only (an Ubuntu live session mounts its own boot
 stick that way), jobs are saved in ~/ICC_Profiler/jobs instead and the
-terminal says so. In a live session without persistence that folder is
+terminal says so (start it from a terminal to see that). In a live session without persistence that folder is
 gone after a reboot: copy your profiles somewhere safe first.
 
 To update, copy your jobs\\ and shared\\ folders into the new version.
@@ -426,7 +467,7 @@ see the LICENSE file in runtime\\<system>\\python.
 
 
 def write_text(path: Path, text: str, crlf: bool, executable: bool = False) -> None:
-    text = text.replace("\r\n", "\n").replace("{PORT}", str(PORT))
+    text = text.replace("\r\n", "\n")
     path.write_bytes((text.replace("\n", "\r\n") if crlf else text).encode("ascii"))
     if executable:
         path.chmod(0o755)
@@ -499,18 +540,36 @@ def copy_app(bundle: Path) -> None:
     shutil.copy2(ROOT / "README.md", bundle / "README.md")
     write_text(
         bundle / "README.txt",
-        README_TXT.format(python=PYTHON_VERSION, argyll=ARGYLL_VERSION, PORT=PORT),
+        README_TXT.format(python=PYTHON_VERSION, argyll=ARGYLL_VERSION),
         crlf=True,
     )
 
 
+def windows_exe(bundle: Path) -> None:
+    """Put "ICC Profiler.exe" in the bundle: compiled from scripts/launcher
+    when MinGW-w64 is on this PC, else the copy kept in that folder."""
+    src = LAUNCHER_DIR / WIN_EXE
+    gcc, windres = shutil.which("x86_64-w64-mingw32-gcc"), shutil.which("x86_64-w64-mingw32-windres")
+    if gcc and windres:
+        res = CACHE / "launcher.res"
+        CACHE.mkdir(parents=True, exist_ok=True)
+        subprocess.run([windres, "launcher.rc", "-O", "coff", "-o", str(res)], cwd=LAUNCHER_DIR, check=True)
+        subprocess.run([gcc, "-O2", "-s", "-Wall", "-municode", "-mwindows", "-o", str(src),
+                        "launcher.c", str(res)], cwd=LAUNCHER_DIR, check=True)
+    elif not src.is_file():
+        sys.exit(f"error: {src} is missing and MinGW-w64 (x86_64-w64-mingw32-gcc) isn't installed to build it")
+    shutil.copy2(src, bundle / WIN_EXE)
+
+
 def write_launchers(bundle: Path, platform_name: str) -> None:
     if platform_name == "windows":
+        windows_exe(bundle)
         write_text(bundle / "Start_Windows.bat", START_WINDOWS, crlf=True)
         write_text(bundle / "icc_profiler.bat", CLI_WINDOWS, crlf=True)
     else:
         write_text(bundle / "runtime" / "linux" / "env.sh", LINUX_ENV, crlf=False)
         write_text(bundle / "Start_Linux.sh", START_LINUX, crlf=False, executable=True)
+        write_text(bundle / "ICC Profiler.desktop", LINUX_DESKTOP, crlf=False, executable=True)
         write_text(bundle / "icc_profiler.sh", CLI_LINUX, crlf=False, executable=True)
 
 

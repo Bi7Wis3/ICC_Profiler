@@ -23,6 +23,7 @@ DEFAULT_BRANDING: dict[str, Any] = {
     "header_title": "ICC Profiler",
     "tagline": "Custom ICC printer profile builder",
     "logo": "/static/images/Logo.png",
+    "icon": "/static/images/app_icon.png",
     "footer_credit_name": "",
     "footer_credit_url": "",
 }

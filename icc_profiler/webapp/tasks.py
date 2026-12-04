@@ -25,6 +25,12 @@ def is_busy(job_name: str) -> bool:
         return job_name in _busy
 
 
+def any_busy() -> bool:
+    """A stage is running for some job (the desktop app waits for it before quitting)."""
+    with _guard:
+        return bool(_busy)
+
+
 def status(job_name: str) -> dict | None:
     with _guard:
         st = _status.get(job_name)

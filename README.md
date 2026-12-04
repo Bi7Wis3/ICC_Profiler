@@ -155,9 +155,37 @@ launchers: `jobs`, `shared` and any other files you keep in the folder
 `--app-only` updates the portable copy in seconds; the zip holds only the
 program, with empty `jobs` and `shared` folders.
 
-- **Windows:** double-click `Start_Windows.bat`.
-- **Linux (x86_64, glibc 2.28+):** `bash Start_Linux.sh` in a terminal.
+The portable version is a **desktop app**: it opens in a window of its own,
+with no browser tab, no console and no server to start or stop.
+
+- **Windows:** double-click `ICC Profiler.exe`.
+- **Linux (x86_64, glibc 2.28+):** double-click `ICC Profiler.desktop` (the
+  file manager may ask you to trust it / allow launching first) or run
+  `bash Start_Linux.sh`. `bash Start_Linux.sh --install-menu` adds it to
+  the applications menu, with its icon.
+- Close the window to stop it. A stage that is still running (a long
+  `colprof`) finishes and is saved first. Starting it again while it runs
+  opens a second window.
 - Command line: `icc_profiler.bat doctor` / `bash icc_profiler.sh doctor`.
+
+How it works (`icc_profiler/desktop.py`): the same pages are served by an
+engine inside the app's own process, on `127.0.0.1` only (port 18008, or
+any free port if that one is taken), and shown in a chromeless app window
+of a browser engine the PC already has: Microsoft Edge on every Windows
+10/11, Chrome/Chromium/Edge/Brave/Vivaldi on Linux. The window uses a
+private profile, so your normal browser is not touched; a Linux PC without
+any of those opens the default browser instead. Every page sends a
+heartbeat; when the last window is gone the app quits. `Start_Windows.bat`
+does the same with a console that shows what happens (for troubleshooting);
+`--browser` on either start script opens a normal browser tab instead. The
+log is `%LOCALAPPDATA%\ICC_Profiler\desktop.log` (Windows) or
+`~/.local/state/ICC_Profiler/desktop.log` (Linux). From the source
+checkout, `python -m icc_profiler.desktop` starts the same app.
+
+`ICC Profiler.exe` is a tiny launcher (`scripts/launcher/launcher.c`). The
+build compiles it when MinGW-w64 is installed
+(`sudo apt install gcc-mingw-w64-x86-64`), otherwise it uses the copy in
+`scripts/launcher/`.
 
 Linux details the launcher handles itself:
 - FAT32/exFAT sticks are often mounted without permission to run programs.
@@ -165,7 +193,7 @@ Linux details the launcher handles itself:
   `~/.cache/icc_profiler_portable`; the jobs stay on the stick.
 - If the stick is read-only (an Ubuntu live session mounts its own boot
   stick that way), jobs go to `~/ICC_Profiler/jobs` instead and the
-  terminal says so.
+  terminal (or a desktop notification) says so.
 - ArgyllCMS needs the X11 libraries. When the bundle is built on Linux,
   copies of them are included and used only on PCs that lack them.
 
